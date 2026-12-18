@@ -198,6 +198,8 @@ MUTANTS = [
     ("TierPlanner.swift", "return slice > 0 ? slice : nil", "return slice >= 0 ? slice : nil", "a slice with no room for input is offered"),
     ("TierPlanner.swift", "                                        max(0, instructionTokens))", "                                        instructionTokens)", "the public slice size grows with negative instructions"),
     ("TierPlanner.swift", "                                        max(0, configuration.instructionTokens))", "                                        configuration.instructionTokens)", "a skip reason reports fewer tokens than the task needs"),
+    ("InferenceCoordinator.swift", "        return planner.plan(task, context: context(at: now, allowExternalOnce: allowExternalOnce))\n    }\n\n    /// Plans, runs", "        return planner.plan(task, context: context(at: now, allowExternalOnce: false))\n    }\n\n    /// Plans, runs", "a preview ignores a one-time approval"),
+    ("QuotaLedger.swift", "public var openReservations: Int { reservations.count }", "public var openReservations: Int { 0 }", "open reservations are not reported"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",

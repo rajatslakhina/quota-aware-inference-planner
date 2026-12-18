@@ -112,7 +112,7 @@ If a tier already failed during the same `submit` call, the cool-down and `noEli
 
 **Lifecycle and failure**
 
-- **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero: until a report or refusal arrives, neither the interactive reserve nor the all-or-nothing check covers requests spent before the relaunch (Apple's framework sends no counts). Persist `used` and `resetDate` if that matters, or feed a report at launch with `observe(_:for:)` if your provider offers one. The same holds for the external API's daily cap: each relaunch restores it in full unless the app persists it or calls `observe(_:for: .externalAPI)` at launch.
+- **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero: until a report or refusal arrives, neither the interactive reserve nor the all-or-nothing check covers requests spent before the relaunch (Apple's framework sends no counts). To carry the count across launches, save `used`, `allowance` and `resetDate` from each tier's snapshot and restore them at launch with `coordinator.observe(QuotaStatus(used:allowance:resetDate:), for:)` (a report for the current period only raises the count; a saved earlier period is ignored); a provider report at launch works the same way. The external API's daily cap is restored the same way with `for: .externalAPI`, or each relaunch gives it back in full. Requests in flight when the app was terminated are not restored, so if the provider charged them the restored count is low by that much.
 - **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
 - **Any tier failure moves work to the next tier for the cool-down.** If the on-device model or PCC fails for any reason (not only a spent quota), that tier cools down and work moves on: background work from the device to PCC (within its share, spending quota), and interactive work from the device to PCC and from PCC to the external API for an `.anyProvider` task (with a standing "allow" it runs there at once, otherwise the user is asked). The planner does not wait for a cheaper tier to recover, and `needsConsent` does not say whether PCC was out of quota or only cooling down.
@@ -120,16 +120,16 @@ If a tier already failed during the same `submit` call, the cool-down and `noEli
 
 ## Verification
 
-- **113 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.18.
+- **114 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.19.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 109 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 109 of 109 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 111 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 111 of 111 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.18")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.19")
 ```
 
 ```swift

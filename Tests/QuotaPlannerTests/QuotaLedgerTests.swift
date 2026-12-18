@@ -56,7 +56,9 @@ final class QuotaLedgerTests: XCTestCase {
     func testReleaseReturnsTheReservationWithoutCharging() {
         var ledger = Fixture.ledger(allowance: 5, reserve: 0)
         _ = ledger.reserve(4, for: .interactive, id: id1)
+        XCTAssertEqual(ledger.openReservations, 1)
         XCTAssertTrue(ledger.release(id1))
+        XCTAssertEqual(ledger.openReservations, 0)
         XCTAssertEqual(ledger.used, 0)
         XCTAssertEqual(ledger.snapshot.headroom, 5)
     }

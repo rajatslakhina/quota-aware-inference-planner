@@ -318,6 +318,20 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.records, [])
     }
 
+    func testPreviewHonoursAOneTimeApprovalButNotOverANever() async {
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0)
+        let asked = await coordinator.preview(longDocument)
+        guard case .askConsent = asked.decision else { return XCTFail("\(asked.decision)") }
+        let approved = await coordinator.preview(longDocument, allowExternalOnce: true)
+        guard case .run(let assignment) = approved.decision else { return XCTFail("\(approved.decision)") }
+        XCTAssertEqual(assignment.tier, .externalAPI)
+        await coordinator.setConsent(.denied)
+        let denied = await coordinator.preview(longDocument, allowExternalOnce: true)
+        guard case .refuse = denied.decision else { return XCTFail("\(denied.decision)") }
+        let reserved = await coordinator.status().external.reserved
+        XCTAssertEqual(reserved, 0, "a preview reserves nothing")
+    }
+
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
         // The request is made in one period; while it is in flight the clock jumps to the reset
         // and the ledger moves to the new day. The provider then says "limit reached" (no count):
