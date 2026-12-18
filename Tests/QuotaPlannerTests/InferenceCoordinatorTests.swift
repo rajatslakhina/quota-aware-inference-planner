@@ -414,6 +414,24 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.unavailableUntil[.onDevice], Fixture.start.addingTimeInterval(30))
     }
 
+    func testNoCountRefusalMarksTheDaySpentEvenWhenLessThanTheTaskIsLeft() async {
+        // While the contract's call is held, another task is charged 3 (more than it reserved), so
+        // after the contract's reservation is released only 2 of 5 are left. Apple's count-less
+        // refusal must still mark the day spent; a smaller task must not be sent to a refusing tier.
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(nil))),
+                                            .succeed(meteredRequests: 3, status: nil)])
+        let coordinator = makeCoordinator(reserve: 0, privateCloud: cloud)
+        let contract = Fixture.task("c", Fixture.longDocument, input: 50_000, policy: .appleOnly)
+        let pending = Task { await coordinator.submit(contract) }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
+        let research = Fixture.task("q", Fixture.research, input: 300, policy: .appleOnly)
+        _ = await coordinator.submit(research)
+        await cloud.release()
+        _ = await pending.value
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 5)
+    }
+
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
         // The request is made in one period; while it is in flight the clock jumps to the reset
         // and the ledger moves to the new day. The provider then says "limit reached" (no count):

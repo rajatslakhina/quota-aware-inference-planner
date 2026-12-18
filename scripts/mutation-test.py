@@ -215,6 +215,8 @@ MUTANTS = [
     ("InferenceCoordinator.swift", "let sameDay = privateCloud.resetDate == period", "let sameDay = privateCloud.resetDate != period", "a refusal is applied only to a period it was not made in"),
     ("TierPlanner.swift", "        if tier == .externalAPI, context.consent == .notAsked {", "        if tier != .externalAPI, context.consent == .notAsked {", "consent is asked for the wrong tiers"),
     ("QuotaLedger.swift", "if taskClass == .background, after.headroom < after.interactiveReserve {", "if taskClass != .background, after.headroom < after.interactiveReserve {", "the invariant check looks for reserve invasion by interactive work"),
+    ("InferenceCoordinator.swift", "if status == nil || privateCloud.snapshot.headroom >= needed {", "if status != nil || privateCloud.snapshot.headroom >= needed {", "a refusal with a count is treated as count-less"),
+    ("InferenceCoordinator.swift", "if status == nil || privateCloud.snapshot.headroom >= needed {", "if privateCloud.snapshot.headroom >= needed {", "a count-less refusal leaves a part of the day usable"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",
