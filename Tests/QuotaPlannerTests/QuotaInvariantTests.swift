@@ -41,9 +41,13 @@ final class QuotaInvariantTests: XCTestCase {
                 let id = open.remove(at: Int.random(in: 0..<open.count, using: &random))
                 ledger.release(id)
             case 8:
+                // Provider reports for this, an earlier or a later period, with an allowance that
+                // may have been raised (storage-plan upgrade) or lowered.
                 let snapshot = ledger.snapshot
-                ledger.observe(QuotaStatus(used: Int.random(in: 0...snapshot.allowance + 2, using: &random),
-                                           allowance: snapshot.allowance, resetDate: snapshot.resetDate))
+                let shift = [-Fixture.day, 0, 0, Fixture.day][Int.random(in: 0..<4, using: &random)]
+                let allowance = max(0, snapshot.allowance + Int.random(in: -2...3, using: &random))
+                ledger.observe(QuotaStatus(used: Int.random(in: 0...allowance + 2, using: &random),
+                                           allowance: allowance, resetDate: snapshot.resetDate.addingTimeInterval(shift)))
             default:
                 now = now.addingTimeInterval(Double(Int.random(in: 0...20_000, using: &random)))
                 ledger.advance(to: now)

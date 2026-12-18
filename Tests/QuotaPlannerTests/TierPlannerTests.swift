@@ -62,7 +62,8 @@ final class TierPlannerTests: XCTestCase {
         let plan = planner.plan(Fixture.task("t", Fixture.longDocument, input: 50_000, policy: .appleOnly),
                                 context: Fixture.context(privateCloud: spent(5), consent: .granted))
         XCTAssertEqual(skip(plan, .externalAPI), .dataPolicy)
-        XCTAssertEqual(plan.decision, .refuse(.quotaExhausted(resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+        XCTAssertEqual(plan.decision, .refuse(.quotaInsufficient(needed: 3, available: 0,
+                                                                 resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
     }
 
     func testOnDeviceOnlyDataThatDoesNotFitIsRefused() {
@@ -113,7 +114,8 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(granted.decision, .run(TierAssignment(tier: .externalAPI, estimate: RequestEstimate(requests: 1, chunks: 1))))
         let denied = planner.plan(task, context: Fixture.context(privateCloud: spent(5), consent: .denied))
         XCTAssertEqual(skip(denied, .externalAPI), .consentDenied)
-        XCTAssertEqual(denied.decision, .refuse(.quotaExhausted(resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+        XCTAssertEqual(denied.decision, .refuse(.quotaInsufficient(needed: 3, available: 0,
+                                                                   resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
     }
 
     func testExternalDailyCapIsEnforced() {
@@ -131,6 +133,38 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(skip(cooling, .onDevice), .unavailable(until: until))
         let recovered = planner.plan(task, context: Fixture.context(unavailable: [.onDevice: until], now: until))
         XCTAssertEqual(recovered.decision, .run(TierAssignment(tier: .onDevice, estimate: RequestEstimate(requests: 1, chunks: 1))))
+    }
+
+    func testRefusalReportsTheRequestsThatAreLeftWhenSomeAre() {
+        // 2 left, the contract needs 3, consent denied: say "only 2 left", not "used up".
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(3), consent: .denied))
+        XCTAssertEqual(plan.decision, .refuse(.quotaInsufficient(needed: 3, available: 2,
+                                                                 resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+    }
+
+    func testBackgroundTaskDefersUntilACoolDownEndsInsteadOfBeingRefused() {
+        let until = Fixture.start.addingTimeInterval(30)
+        let plan = planner.plan(Fixture.task("t", Fixture.digest, .background, input: 9_000),
+                                context: Fixture.context(unavailable: [.privateCloud: until]))
+        XCTAssertEqual(skip(plan, .privateCloud), .unavailable(until: until))
+        XCTAssertEqual(plan.decision, .deferUntil(until))
+    }
+
+    func testInteractiveTaskWhoseOnlyTierIsCoolingDownSaysWhenItRecovers() {
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.research, input: 300, policy: .appleOnly)
+        let plan = planner.plan(task, context: Fixture.context(unavailable: [.privateCloud: until]))
+        XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: until)))
+    }
+
+    func testCoolDownIsReportedOnlyForATierThatWouldOtherwiseBeEligible() {
+        // On device fails the quality bar for the contract; its cool-down must not make the task wait.
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.longDocument, .background, input: 50_000, policy: .onDeviceOnly)
+        let plan = planner.plan(task, context: Fixture.context(unavailable: [.onDevice: until]))
+        XCTAssertEqual(skip(plan, .onDevice), .qualityBelowThreshold(score: 0.55, threshold: 0.80))
+        XCTAssertEqual(plan.decision, .refuse(.noEligibleTier))
     }
 
     func testInteractiveTaskLargerThanTheWholeAllowanceSaysSo() {

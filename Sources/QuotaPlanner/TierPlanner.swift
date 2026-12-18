@@ -49,9 +49,11 @@ public struct TierEvaluation: Sendable, Equatable {
 }
 
 public enum RefusalReason: Sendable, Equatable {
-    /// Interactive work, quota spent, and no other tier will take it. Shown to the user with the
-    /// reset time; never retried silently.
-    case quotaExhausted(resetDate: Date)
+    /// Interactive work that needs more cloud requests than are left today (possibly none), and
+    /// no other tier will take it. Shown to the user with the reset time; never retried silently.
+    case quotaInsufficient(needed: Int, available: Int, resetDate: Date)
+    /// Interactive work whose only eligible tiers are cooling down after failures.
+    case temporarilyUnavailable(until: Date)
     /// The task costs more requests than this task class can ever have in one period, so waiting
     /// for the reset would not help.
     case exceedsDailyAllowance(needed: Int, allowance: Int)
@@ -62,7 +64,8 @@ public enum PlanDecision: Sendable, Equatable {
     case run(TierAssignment)
     /// The external tier would take it, but only after the user opts in.
     case askConsent(TierAssignment)
-    /// Background work that fits the next period: run it after the reset instead of now.
+    /// Background work that cannot run now but will be able to at this time: after the quota
+    /// reset, or when a tier that would take it ends its failure cool-down.
     case deferUntil(Date)
     case refuse(RefusalReason)
 }
@@ -85,7 +88,8 @@ public struct PlanningContext: Sendable {
     public var privateCloud: QuotaSnapshot
     public var external: QuotaSnapshot
     public var consent: ExternalConsent
-    /// Tiers in a failure cool-down, and until when.
+    /// Tiers in a failure cool-down, and until when. A tier is only reported as cooling down if
+    /// it would otherwise pass the data-policy, reasoning, quality and context gates.
     public var unavailableUntil: [InferenceTier: Date]
     public var now: Date
 
@@ -101,11 +105,12 @@ public struct PlanningContext: Sendable {
 
 /// Chooses a tier for a task. Pure: no clock, no I/O, no shared state.
 ///
-/// Policy, in order: the cheapest tier that the data policy allows, that is not cooling down,
-/// that can reason if the task needs it, whose evaluated quality passes the feature's threshold,
-/// whose context fits (chunking where the tier allows it), and that the budget can pay for in
-/// full. A task is never started on a metered tier unless every request it needs is reserved
-/// first: work that would run out of quota half-way is deferred or refused up front.
+/// Policy, in order: the cheapest tier that the data policy allows, that can reason if the task
+/// needs it, whose evaluated quality passes the feature's threshold, whose context fits (chunking
+/// where the tier allows it), that is not cooling down, and that the budget can pay for in full.
+/// The coordinator never starts a task on a metered tier unless the ledger can reserve every
+/// request it needs first. (The provider can still refuse part-way if something outside this
+/// coordinator spent the same quota; see the README's limits.)
 public struct TierPlanner: Sendable {
     public let configuration: PlannerConfiguration
 
@@ -136,48 +141,58 @@ public struct TierPlanner: Sendable {
 
     public func plan(_ task: InferenceTask, context: PlanningContext) -> Plan {
         var evaluations: [TierEvaluation] = []
-        var consentCandidate: TierAssignment?
-        var quotaShortfall: Int?
+        var notes = Notes()
 
         for tier in InferenceTier.allCases {
-            let outcome = evaluate(task, on: tier, context: context,
-                                   consentCandidate: &consentCandidate, quotaShortfall: &quotaShortfall)
+            let outcome = evaluate(task, on: tier, context: context, notes: &notes)
             evaluations.append(TierEvaluation(tier: tier, outcome: outcome))
             if case .selected(let assignment) = outcome {
                 return Plan(decision: .run(assignment), evaluations: evaluations)
             }
         }
 
-        if let candidate = consentCandidate {
-            return Plan(decision: .askConsent(candidate), evaluations: evaluations)
-        }
-        guard let needed = quotaShortfall else {
-            return Plan(decision: .refuse(.noEligibleTier), evaluations: evaluations)
-        }
+        return Plan(decision: fallbackDecision(for: task, context: context, notes: notes), evaluations: evaluations)
+    }
+
+    /// What the tier loop learned besides "no tier selected".
+    private struct Notes {
+        var consentCandidate: TierAssignment?
+        /// Requests PCC would need, if PCC was skipped only for budget.
+        var quotaShortfall: Int?
+        /// Earliest end of a cool-down on a tier that would otherwise have been eligible.
+        var coolingDownUntil: Date?
+    }
+
+    private func fallbackDecision(for task: InferenceTask, context: PlanningContext, notes: Notes) -> PlanDecision {
+        if let candidate = notes.consentCandidate { return .askConsent(candidate) }
         let quota = context.privateCloud
         switch task.taskClass {
         case .background:
+            // Retry at the earliest time something changes: a cool-down ending, or the reset.
+            if let until = notes.coolingDownUntil { return .deferUntil(min(until, quota.resetDate)) }
+            guard let needed = notes.quotaShortfall else { return .refuse(.noEligibleTier) }
             // After the reset this task class can have everything except the interactive reserve.
             let ceiling = max(0, Saturating.subtract(quota.allowance, quota.interactiveReserve))
-            let decision: PlanDecision = needed <= ceiling
+            return needed <= ceiling
                 ? .deferUntil(quota.resetDate)
                 : .refuse(.exceedsDailyAllowance(needed: needed, allowance: ceiling))
-            return Plan(decision: decision, evaluations: evaluations)
         case .interactive:
-            let decision: PlanDecision = needed <= quota.allowance
-                ? .refuse(.quotaExhausted(resetDate: quota.resetDate))
-                : .refuse(.exceedsDailyAllowance(needed: needed, allowance: quota.allowance))
-            return Plan(decision: decision, evaluations: evaluations)
+            if let needed = notes.quotaShortfall {
+                return needed <= quota.allowance
+                    ? .refuse(.quotaInsufficient(needed: needed, available: quota.available(for: .interactive),
+                                                 resetDate: quota.resetDate))
+                    : .refuse(.exceedsDailyAllowance(needed: needed, allowance: quota.allowance))
+            }
+            if let until = notes.coolingDownUntil { return .refuse(.temporarilyUnavailable(until: until)) }
+            return .refuse(.noEligibleTier)
         }
     }
 
     private func evaluate(
-        _ task: InferenceTask, on tier: InferenceTier, context: PlanningContext,
-        consentCandidate: inout TierAssignment?, quotaShortfall: inout Int?
+        _ task: InferenceTask, on tier: InferenceTier, context: PlanningContext, notes: inout Notes
     ) -> TierEvaluation.Outcome {
         guard let capability = configuration.capabilities[tier] else { return .skipped(.notConfigured) }
         guard task.dataPolicy.permits(tier) else { return .skipped(.dataPolicy) }
-        if let until = context.unavailableUntil[tier], until > context.now { return .skipped(.unavailable(until: until)) }
         if task.needsReasoning, !capability.supportsReasoning { return .skipped(.reasoningUnsupported) }
         switch configuration.quality.verdict(for: task.feature, on: tier) {
         case .passes: break
@@ -189,6 +204,10 @@ public struct TierPlanner: Sendable {
             return .skipped(.contextTooLarge(neededTokens: single, limit: capability.contextTokens))
         }
         let assignment = TierAssignment(tier: tier, estimate: estimate)
+        if let until = context.unavailableUntil[tier], until > context.now {
+            notes.coolingDownUntil = min(notes.coolingDownUntil ?? until, until)
+            return .skipped(.unavailable(until: until))
+        }
 
         switch tier {
         case .onDevice:
@@ -197,7 +216,7 @@ public struct TierPlanner: Sendable {
             let quota = context.privateCloud
             let available = quota.available(for: task.taskClass)
             guard estimate.requests <= available else {
-                quotaShortfall = estimate.requests
+                notes.quotaShortfall = estimate.requests
                 if task.taskClass == .background, estimate.requests <= quota.headroom {
                     return .skipped(.interactiveReserve(needed: estimate.requests, available: available))
                 }
@@ -214,7 +233,7 @@ public struct TierPlanner: Sendable {
             case .granted: return .selected(assignment)
             case .denied: return .skipped(.consentDenied)
             case .notAsked:
-                consentCandidate = assignment
+                notes.consentCandidate = assignment
                 return .skipped(.consentNotAsked)
             }
         }

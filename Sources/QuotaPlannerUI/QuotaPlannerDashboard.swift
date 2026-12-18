@@ -16,10 +16,10 @@ final class DashboardModel {
         status = await coordinator.status()
     }
 
-    func run(_ task: InferenceTask) async {
+    func run(_ task: InferenceTask, allowExternalOnce: Bool = false) async {
         guard !running.contains(task.id) else { return }
         running.insert(task.id)
-        let result = await coordinator.submit(task)
+        let result = await coordinator.submit(task, allowExternalOnce: allowExternalOnce)
         results[task.id] = result
         running.remove(task.id)
         await refresh()
@@ -29,25 +29,39 @@ final class DashboardModel {
         await coordinator.setConsent(consent)
         await refresh()
     }
+
+    /// Re-submits, in the given order, every task whose last result was "deferred" to a time
+    /// that has now passed. (The library has no scheduler; a real app would use
+    /// BGTaskScheduler for this.)
+    func retryDeferred(_ tasks: [InferenceTask], now: Date) async {
+        for task in tasks {
+            guard case .deferred(let until) = results[task.id], until <= now else { continue }
+            await run(task)
+        }
+    }
 }
 
 /// A complete screen over an `InferenceCoordinator`: both budgets, the latest plan with its
 /// per-tier reasons, a Run button per feature, the consent switch, and the audit log.
+///
+/// The coordinator is read once, when the view is first created (it is held in `@State`). To
+/// show a different coordinator, give the view a new identity with `.id(_:)`.
 public struct QuotaPlannerDashboard: View {
     @State private var model: DashboardModel
     private let tasks: [InferenceTask]
     private let autoRun: [String]
-    private let onJumpToReset: (@MainActor () async -> Void)?
+    private let onJumpToReset: (@MainActor () async -> Date)?
 
     /// - Parameters:
     ///   - tasks: the features to offer, one row each, in this order.
     ///   - autoRun: task ids to submit one after another when the screen appears (scripted demos).
-    ///   - onJumpToReset: if set, a button that asks the host to move its clock to the next reset.
+    ///   - onJumpToReset: if set, a button that asks the host to move its clock to the next reset
+    ///     and return the new time; deferred tasks that can now run are then submitted again.
     public init(
         coordinator: InferenceCoordinator,
         tasks: [InferenceTask],
         autoRun: [String] = [],
-        onJumpToReset: (@MainActor () async -> Void)? = nil
+        onJumpToReset: (@MainActor () async -> Date)? = nil
     ) {
         _model = State(initialValue: DashboardModel(coordinator: coordinator))
         self.tasks = tasks
@@ -81,10 +95,11 @@ public struct QuotaPlannerDashboard: View {
                 ProgressView()
             }
             if let onJumpToReset {
-                Button("Jump to the next reset") {
+                Button("Jump to the next reset and retry deferred work") {
                     Task {
-                        await onJumpToReset()
+                        let now = await onJumpToReset()
                         await model.refresh()
+                        await model.retryDeferred(tasks, now: now)
                     }
                 }
             }
@@ -99,19 +114,14 @@ public struct QuotaPlannerDashboard: View {
             ForEach(tasks) { task in
                 FeatureRow(task: task, isRunning: model.running.contains(task.id), result: model.results[task.id],
                            run: { Task { await model.run(task) } },
-                           allowAndRun: {
-                               Task {
-                                   await model.setConsent(.granted)
-                                   await model.run(task)
-                               }
-                           })
+                           allowOnceAndRun: { Task { await model.run(task, allowExternalOnce: true) } })
             }
         }
     }
 
     @ViewBuilder private var consentSection: some View {
         Section {
-            Picker("Paid escalation", selection: Binding(
+            Picker("External API", selection: Binding(
                 get: { model.status?.consent ?? .notAsked },
                 set: { newValue in Task { await model.setConsent(newValue) } })) {
                 Text("Ask").tag(ExternalConsent.notAsked)
@@ -120,26 +130,14 @@ public struct QuotaPlannerDashboard: View {
             }
             .pickerStyle(.segmented)
         } header: {
-            Text("Paid escalation")
+            Text("External API (standing answer)")
         } footer: {
-            Text("Used only for interactive work, after on-device and Private Cloud Compute are ruled out.")
+            Text("The external API sends a task's data to a third-party provider and is paid for. It is tried only for interactive work, after the device and Private Cloud Compute are ruled out. \"Ask\" offers a one-time approval each time.")
         }
-    }
-
-    /// The records of the most recent submission: the trailing run of records for one task
-    /// (a fallback produces one record per attempt).
-    private var latestSubmission: [DecisionRecord] {
-        guard let records = model.status?.records, let last = records.last else { return [] }
-        var run: [DecisionRecord] = []
-        for record in records.reversed() {
-            guard record.taskID == last.taskID, run.count < InferenceCoordinator.maximumAttempts else { break }
-            run.insert(record, at: 0)
-        }
-        return run
     }
 
     @ViewBuilder private var latestSection: some View {
-        let submission = latestSubmission
+        let submission = model.status?.latestSubmission ?? []
         if let latest = submission.last {
             Section("Latest decision · \(latest.feature.rawValue)") {
                 ForEach(submission) { record in
@@ -151,11 +149,8 @@ public struct QuotaPlannerDashboard: View {
                 if case .askedConsent = latest.outcome,
                    let task = tasks.first(where: { $0.id == latest.taskID }),
                    !model.running.contains(task.id) {
-                    Button("Allow paid escalation and run") {
-                        Task {
-                            await model.setConsent(.granted)
-                            await model.run(task)
-                        }
+                    Button("Allow once: send to the external API") {
+                        Task { await model.run(task, allowExternalOnce: true) }
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -182,7 +177,7 @@ private struct FeatureRow: View {
     let isRunning: Bool
     let result: SubmissionResult?
     let run: () -> Void
-    let allowAndRun: () -> Void
+    let allowOnceAndRun: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -201,7 +196,7 @@ private struct FeatureRow: View {
             if let result {
                 Text(result.explanation).font(.caption).foregroundStyle(color(for: result))
                 if case .needsConsent = result, !isRunning {
-                    Button("Allow paid escalation and run", action: allowAndRun)
+                    Button("Allow once: send to the external API", action: allowOnceAndRun)
                         .font(.caption)
                         .buttonStyle(.borderedProminent)
                 }

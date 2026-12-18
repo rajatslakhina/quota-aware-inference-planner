@@ -135,6 +135,14 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.snapshot.available(for: .interactive), 3)
     }
 
+    func testReserveStaysWithinAnAllowanceTheProviderLowered() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 2)
+        ledger.observe(QuotaStatus(used: 0, allowance: 1, resetDate: ledger.resetDate))
+        XCTAssertEqual(ledger.snapshot.interactiveReserve, 1)
+        XCTAssertEqual(ledger.snapshot.available(for: .background), 0)
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .reserved)
+    }
+
     func testMarkExhaustedSpendsTheRestOfThePeriod() {
         var ledger = Fixture.ledger(allowance: 5, reserve: 0)
         ledger.markExhausted()

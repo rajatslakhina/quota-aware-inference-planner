@@ -72,6 +72,13 @@ actor ScriptedBackend: InferenceBackend {
         case succeed(meteredRequests: Int?, status: QuotaStatus?)
         case fail(any Error & Sendable)
         case hangUntilCancelled
+        /// Waits until the test calls `release()`, then behaves like `then`.
+        case waitForRelease(then: Outcome)
+    }
+
+    enum Outcome: Sendable {
+        case succeed
+        case fail(any Error & Sendable)
     }
 
     private var steps: [Step]
@@ -80,13 +87,22 @@ actor ScriptedBackend: InferenceBackend {
     private(set) var calls = 0
     private(set) var inFlight = 0
     private(set) var maximumInFlight = 0
+    private var released = false
+    private var gateOpen = false
+    private let holdUntilInFlight: Int?
 
     /// `steps` are used in order; once exhausted, every call uses `fallback`.
-    init(steps: [Step] = [], fallback: Step = .succeed(meteredRequests: nil, status: nil), delay: Duration = .zero) {
+    /// - Parameter holdUntilInFlight: each call waits (up to 5 s) until this many calls are in
+    ///   flight at once, so a test can prove its calls overlapped without depending on timing.
+    init(steps: [Step] = [], fallback: Step = .succeed(meteredRequests: nil, status: nil), delay: Duration = .zero,
+         holdUntilInFlight: Int? = nil) {
         self.steps = steps
         self.fallback = fallback
         self.delay = delay
+        self.holdUntilInFlight = holdUntilInFlight
     }
+
+    func release() { released = true }
 
     nonisolated func perform(_ task: InferenceTask, as assignment: TierAssignment) async throws -> InferenceOutcome {
         try await run(assignment)
@@ -99,6 +115,13 @@ actor ScriptedBackend: InferenceBackend {
         defer { inFlight -= 1 }
         let step = steps.isEmpty ? fallback : steps.removeFirst()
         if delay > .zero { try await Task.sleep(for: delay) }
+        if let target = holdUntilInFlight {
+            let deadline = ContinuousClock.now + .seconds(5)
+            // Once the target is reached the gate stays open, so callers that leave first do not
+            // close it again on the ones still waiting.
+            if inFlight >= target { gateOpen = true }
+            while !gateOpen, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        }
         switch step {
         case .succeed(let metered, let status):
             let charged = assignment.tier == .onDevice ? 0 : (metered ?? assignment.estimate.requests)
@@ -107,6 +130,19 @@ actor ScriptedBackend: InferenceBackend {
             throw error
         case .hangUntilCancelled:
             while true { try await Task.sleep(for: .seconds(60)) }
+        case .waitForRelease(let then):
+            // Deliberately ignores cancellation, like a backend that only notices it late.
+            while !released {
+                try? await Task.sleep(for: .milliseconds(5))
+                await Task.yield()
+            }
+            switch then {
+            case .succeed:
+                let charged = assignment.tier == .onDevice ? 0 : assignment.estimate.requests
+                return InferenceOutcome(output: "ok", meteredRequests: charged)
+            case .fail(let error):
+                throw error
+            }
         }
     }
 }

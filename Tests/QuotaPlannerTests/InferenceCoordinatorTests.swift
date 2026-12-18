@@ -22,7 +22,7 @@ final class InferenceCoordinatorTests: XCTestCase {
     /// backend holds every call open, so all twenty are planned before any finishes. Only the
     /// five that reserved first may run on Private Cloud Compute.
     func testConcurrentSubmissionsNeverSpendMoreThanTheAllowance() async {
-        let cloud = ScriptedBackend(delay: .seconds(1))
+        let cloud = ScriptedBackend(holdUntilInFlight: 5)
         let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
         let results = await withTaskGroup(of: SubmissionResult.self) { group in
             for index in 0..<20 {
@@ -148,7 +148,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.external.reserved, 0)
     }
 
-    func testDeferredBackgroundWorkRunsAfterTheReset() async {
+    func testDeferredBackgroundWorkCanBeResubmittedAfterTheReset() async {
         let clock = TestClock(Fixture.start)
         let coordinator = makeCoordinator(allowance: 2, reserve: 1, clock: clock)
         let digest = Fixture.task("d", Fixture.digest, .background, input: 9_000)
@@ -181,6 +181,105 @@ final class InferenceCoordinatorTests: XCTestCase {
         let status = await coordinator.status()
         XCTAssertEqual(status.privateCloud.reserved, 0)
         XCTAssertEqual(status.records, [])
+    }
+
+    func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
+        // The request was made at 23:59; by the time the provider says "limit reached" (no count),
+        // the ledger has moved to the new day. Only the old day may be marked spent.
+        let clock = TestClock(Fixture.start)
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(nil)))])
+        let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        _ = await coordinator.status()
+        await cloud.release()
+        let result = await pending.value
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("new day should still have quota: \(result)") }
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.used, 1)
+        XCTAssertEqual(status.privateCloud.headroom, 4)
+    }
+
+    func testCancellationReportedWithABackendsOwnErrorDoesNotCoolTheTierDown() async {
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "URLError.cancelled")))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        pending.cancel()
+        await cloud.release()
+        let result = await pending.value
+        XCTAssertEqual(result, .cancelled)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.unavailableUntil, [:])
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+    }
+
+    func testTaskCancelledBeforeSubmitRunsNothing() async {
+        let cloud = ScriptedBackend()
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let document = longDocument
+        let pending = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await coordinator.submit(document)
+        }
+        let result = await pending.value
+        XCTAssertEqual(result, .cancelled)
+        let calls = await cloud.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testExternalLimitReachedCoolsTheTierDownWithoutSpendingTheCap() async {
+        let external = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, external: external)
+        let result = await coordinator.submit(longDocument, allowExternalOnce: true)
+        guard case .refused = result else { return XCTFail("\(result)") }
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 0, "a third-party rate limit must not burn the app's daily cap")
+        XCTAssertNotNil(status.unavailableUntil[.externalAPI])
+    }
+
+    func testOneTimeApprovalRunsExternallyWithoutChangingTheStandingAnswer() async {
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0)
+        let first = await coordinator.submit(longDocument)
+        guard case .needsConsent = first else { return XCTFail("\(first)") }
+        let approved = await coordinator.submit(longDocument, allowExternalOnce: true)
+        guard case .completed(.externalAPI, _) = approved else { return XCTFail("\(approved)") }
+        let again = await coordinator.submit(longDocument)
+        guard case .needsConsent = again else { return XCTFail("the next task must ask again: \(again)") }
+        let consent = await coordinator.status().consent
+        XCTAssertEqual(consent, .notAsked)
+    }
+
+    func testLatestSubmissionGroupsByCallNotByTask() async {
+        // Two digests: the first runs, the second is deferred. They are separate submissions.
+        let coordinator = makeCoordinator(allowance: 2, reserve: 1)
+        let digest = Fixture.task("d", Fixture.digest, .background, input: 9_000)
+        _ = await coordinator.submit(digest)
+        _ = await coordinator.submit(digest)
+        let latest = await coordinator.status().latestSubmission
+        XCTAssertEqual(latest.map(\.outcome), [.deferred(until: Fixture.start.addingTimeInterval(Fixture.day))])
+
+        let cloud = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
+        let fallback = makeCoordinator(privateCloud: cloud)
+        _ = await fallback.submit(longDocument)
+        let fallbackRecords = await fallback.status().latestSubmission
+        XCTAssertEqual(fallbackRecords.count, 2, "one fallback and the consent request, from one call")
+    }
+
+    func testMissingPrivateCloudBackendReleasesItsReservation() async {
+        let coordinator = InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(), external: Fixture.ledger(allowance: 20, reserve: 0),
+            backends: [.onDevice: ScriptedBackend()], clock: { Fixture.start })
+        let result = await coordinator.submit(longDocument)
+        guard case .needsConsent = result else { return XCTFail("\(result)") }
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+        XCTAssertEqual(status.privateCloud.used, 0)
+        XCTAssertEqual(status.records.first?.outcome, .fellBack(from: .privateCloud, reason: "no backend"))
     }
 
     func testMissingBackendFallsBackToTheNextTier() async {

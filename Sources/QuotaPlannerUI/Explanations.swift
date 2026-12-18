@@ -17,8 +17,8 @@ public extension SkipReason {
         case .interactiveReserve(let needed, let available):
             "Needs \(needed); background work may use \(available). The rest is kept for what you ask next."
         case .taskClassNotAllowed: "This kind of task may not use the paid tier."
-        case .consentDenied: "You turned paid escalation off."
-        case .consentNotAsked: "Would work, but needs your OK first."
+        case .consentDenied: "You chose never to use the external API."
+        case .consentNotAsked: "Would work, but sends this task's data to a third party and costs money, so it needs your OK."
         case .dailyCapReached(let needed, let available): "Needs \(needed) paid requests; the app's cap leaves \(available)."
         }
     }
@@ -27,7 +27,11 @@ public extension SkipReason {
 public extension RefusalReason {
     var explanation: String {
         switch self {
-        case .quotaExhausted(let resetDate): "Today's cloud requests are used up. More at \(resetDate.shortTime)."
+        case .quotaInsufficient(let needed, let available, let resetDate):
+            available == 0
+                ? "Today's cloud requests are used up. More at \(resetDate.shortTime)."
+                : "Needs \(needed) cloud requests; only \(available) left today. More at \(resetDate.shortTime)."
+        case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
             "Needs \(needed) cloud requests; at most \(allowance) are ever available in a day."
         case .noEligibleTier: "No tier can run this task."
@@ -42,7 +46,7 @@ public extension DecisionRecord.Outcome {
             requests == 0 ? "Ran \(tier.where) (free)." : "Ran \(tier.where), charged \(requests) request\(requests == 1 ? "" : "s")."
         case .fellBack(let tier, let reason): "\(tier) failed (\(reason)); planning again."
         case .askedConsent(let tier): "Asked for your OK to use \(tier.name)."
-        case .deferred(let until): "Deferred to \(until.shortTime), after the reset."
+        case .deferred(let until): "Deferred: can run at \(until.shortTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
         case .failed(let lastError): "Failed: \(lastError)"
@@ -58,7 +62,7 @@ public extension SubmissionResult {
                 ? "Done \(tier.where)."
                 : "Done \(tier.where) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
         case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier.name)."
-        case .deferred(let until): "Waiting for the \(until.shortTime) reset."
+        case .deferred(let until): "Deferred: can run at \(until.shortTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
         case .failed(let lastError): "Failed: \(lastError)"

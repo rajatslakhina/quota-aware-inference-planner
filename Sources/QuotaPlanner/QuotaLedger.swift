@@ -28,7 +28,8 @@ public struct QuotaSnapshot: Sendable, Equatable {
         self.allowance = max(0, allowance)
         self.used = max(0, used)
         self.reserved = max(0, reserved)
-        self.interactiveReserve = max(0, interactiveReserve)
+        // Never larger than the allowance, even after a provider report lowered the allowance.
+        self.interactiveReserve = min(max(0, interactiveReserve), self.allowance)
         self.resetDate = resetDate
     }
 
@@ -183,7 +184,8 @@ public struct QuotaLedger: QuotaAccounting {
         reservations.removeValue(forKey: id) != nil
     }
 
-    /// Reconciles with the provider's count.
+    /// Reconciles with the provider's count. The allowance is adopted too (it can rise with a
+    /// storage-plan upgrade or fall); the interactive reserve is capped at it in every snapshot.
     ///
     /// - A report for a later period than ours: the provider has reset; adopt its period and count.
     /// - A report for our period: take the larger count. Our count may be ahead (charges the

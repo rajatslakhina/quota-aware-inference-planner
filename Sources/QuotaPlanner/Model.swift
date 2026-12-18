@@ -37,13 +37,15 @@ public enum TaskClass: Sendable, Hashable, CaseIterable, CustomStringConvertible
     }
 }
 
-/// Where the task's data may go. Set per feature by whoever owns its privacy review.
+/// Where the task's data may go. Set per feature by whoever owns its privacy review. There is no
+/// default: a feature that never had a review cannot silently send data to a third party.
 public enum DataPolicy: Sendable, Hashable {
     /// Never leaves the device.
     case onDeviceOnly
     /// The device or Apple's Private Cloud Compute, never a third party.
     case appleOnly
-    /// Any tier, including a third-party API (still subject to the user's consent).
+    /// Any tier, including a third-party API. Reaching that tier still needs the user's consent,
+    /// which covers both the cost and sending the task's data to that provider.
     case anyProvider
 
     public func permits(_ tier: InferenceTier) -> Bool {
@@ -85,7 +87,7 @@ public struct InferenceTask: Sendable, Hashable, Identifiable {
         inputTokens: Int,
         outputTokens: Int,
         needsReasoning: Bool = false,
-        dataPolicy: DataPolicy = .anyProvider
+        dataPolicy: DataPolicy
     ) {
         self.id = id
         self.feature = feature

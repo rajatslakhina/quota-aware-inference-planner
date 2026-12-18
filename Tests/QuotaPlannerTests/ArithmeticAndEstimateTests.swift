@@ -78,7 +78,7 @@ final class RequestEstimateTests: XCTestCase {
 
     func testNegativeTokenCountsAreClampedAtInit() {
         let task = InferenceTask(id: "t", feature: Fixture.rewrite, taskClass: .interactive,
-                                 inputTokens: -10, outputTokens: -10)
+                                 inputTokens: -10, outputTokens: -10, dataPolicy: .appleOnly)
         XCTAssertEqual(task.inputTokens, 0)
         XCTAssertEqual(task.outputTokens, 0)
     }
