@@ -134,14 +134,31 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(cap.used, 1)
     }
 
-    func testExternalReportForTheCapsOwnPeriodCanRaiseItsCount() async {
+    func testProviderCountForTheSameDayDoesNotChargeTheAppsCap() async {
+        // A provider's "used" usually covers the whole API key; even with a matching reset date
+        // it must not be loaded into this device's cap.
         let reset = Fixture.start.addingTimeInterval(Fixture.day)
         let external = ScriptedBackend(steps: [.succeed(meteredRequests: 1, status: QuotaStatus(used: 4, allowance: 1_000, resetDate: reset))])
         let coordinator = makeCoordinator(allowance: 0, reserve: 0, externalCap: 20, external: external)
         _ = await coordinator.submit(longDocument, allowExternalOnce: true)
         let cap = await coordinator.status().external
-        XCTAssertEqual(cap.used, 4)
+        XCTAssertEqual(cap.used, 1)
         XCTAssertEqual(cap.allowance, 20)
+    }
+
+    func testRequestSpanningTheResetIsChargedToTheNewDay() async {
+        // Nothing else touches the coordinator while the call is in flight across midnight.
+        let clock = TestClock(Fixture.start)
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .succeed)])
+        let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        await cloud.release()
+        _ = await pending.value
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 1, "the request must be counted on the day it completed, not lost at the reset")
     }
 
     func testContradictingRefusalWithALaterPeriodStillStopsRetries() async {

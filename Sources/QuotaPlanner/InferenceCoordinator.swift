@@ -224,7 +224,9 @@ public actor InferenceCoordinator {
 
             do {
                 let outcome = try await backend.perform(task, as: assignment)
-                // Suspension point above: other calls may have run. Settle by id, re-read ledgers.
+                // Suspension point above: other calls may have run and the period may have reset.
+                // Advance first, so a request that spans the reset is charged to the new day.
+                advanceLedgers(to: clock())
                 settle(assignment.tier, reservation, charging: outcome.meteredRequests)
                 if let status = outcome.quotaStatus {
                     providerReported(status, for: assignment.tier)
@@ -344,20 +346,21 @@ public actor InferenceCoordinator {
                 privateCloud.markExhausted()
             }
         case .externalAPI:
-            if let status { external.raiseCount(from: status) }
+            // Provider figures describe the provider's limits (often per API key, across all
+            // users), not this app's per-device cap: ignored.
             coolDown(tier, now: clock())
         }
     }
 
     /// A quota report that came back with a backend's response. PCC's quota is the provider's,
-    /// so its report is adopted. The external API's budget is the app's own cap: the provider's
-    /// figures describe the provider's limits, so they can raise the count but never change the
-    /// cap's allowance or period.
+    /// so its report is adopted. The external API's budget is the app's own cap, and a third
+    /// party's figures describe its own limits (often per API key, across all users), so they are
+    /// ignored; only `observe(_:for: .externalAPI)` changes the cap.
     private func providerReported(_ status: QuotaStatus, for tier: InferenceTier) {
         switch tier {
         case .onDevice: break
         case .privateCloud: privateCloud.observe(status)
-        case .externalAPI: external.raiseCount(from: status)
+        case .externalAPI: break
         }
     }
 

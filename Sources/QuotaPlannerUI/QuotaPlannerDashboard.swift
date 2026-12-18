@@ -28,6 +28,7 @@ final class DashboardModel {
     /// back while the coordinator is being updated.
     private(set) var consentSelection: ExternalConsent = .notAsked
     private var consentWritesInFlight = 0
+    private var lastConsentWrite: Task<Void, Never>?
 
     func refresh() async {
         let latest = await coordinator.status()
@@ -35,12 +36,17 @@ final class DashboardModel {
         if consentWritesInFlight == 0 { consentSelection = latest.consent }
     }
 
+    /// Writes are chained, so the coordinator ends on the last value tapped, and the picker is
+    /// re-synced with the coordinator once the last write lands.
     func selectConsent(_ consent: ExternalConsent) {
         consentSelection = consent
         consentWritesInFlight += 1
-        Task {
+        let previous = lastConsentWrite
+        lastConsentWrite = Task {
+            await previous?.value
             await setConsent(consent)
             consentWritesInFlight -= 1
+            if consentWritesInFlight == 0 { await refresh() }
         }
     }
 
