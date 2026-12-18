@@ -120,7 +120,9 @@ public struct CoordinatorStatus: Sendable, Equatable {
         self.records = records
     }
 
-    /// The records of the most recent `submit` call, oldest first (empty if there are none).
+    /// The records of the submission that wrote the newest record, oldest first (empty if there are
+    /// none). With concurrent submissions that is the one that finished or fell back last, and its
+    /// earlier records may be missing if the audit log has already dropped them.
     public var latestSubmission: [DecisionRecord] {
         guard let last = records.last else { return [] }
         return records.filter { $0.submissionID == last.submissionID }

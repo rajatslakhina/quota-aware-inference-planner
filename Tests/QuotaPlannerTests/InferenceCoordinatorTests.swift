@@ -354,6 +354,23 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(used, 1)
     }
 
+    func testRefusalAfterTheResetCarryingANewPeriodReportDoesNotSpendTheNewDay() async {
+        // The refusal arrives after midnight with the provider's report for the new period. The
+        // coordinator must re-read the clock before comparing periods, or it would treat the
+        // refusal as same-day, adopt the new period and mark it spent.
+        let clock = TestClock(Fixture.start)
+        let report = QuotaStatus(used: 0, allowance: 5, resetDate: Fixture.start.addingTimeInterval(2 * Fixture.day))
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(report)))])
+        let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        await cloud.release()
+        let result = await pending.value
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("new day should still have quota: \(result)") }
+    }
+
     func testCancellationReportedWithABackendsOwnErrorDoesNotCoolTheTierDown() async {
         let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "URLError.cancelled")))])
         let coordinator = makeCoordinator(privateCloud: cloud)

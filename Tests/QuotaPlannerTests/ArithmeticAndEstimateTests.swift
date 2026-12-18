@@ -82,10 +82,26 @@ final class RequestEstimateTests: XCTestCase {
         XCTAssertEqual(TierPlanner.estimate(task, on: small, instructionTokens: 0), RequestEstimate(requests: 4, chunks: 3))
     }
 
+    func testSliceSizeIsWhatTheEstimateChunksBy() {
+        let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 500)
+        let slice = TierPlanner.sliceTokens(for: task, on: cloud, instructionTokens: 0)
+        XCTAssertEqual(slice, cloud.contextTokens - 500)
+        let chunks = TierPlanner.estimate(task, on: cloud, instructionTokens: 0)?.chunks
+        XCTAssertEqual(chunks, Saturating.ceilDivide(100_000, by: cloud.contextTokens - 500))
+        let full = Fixture.task("f", Fixture.longDocument, input: 10, output: cloud.contextTokens)
+        XCTAssertNil(TierPlanner.sliceTokens(for: full, on: cloud, instructionTokens: 0), "no room left for input")
+        let oneLeft = Fixture.task("o", Fixture.longDocument, input: 10, output: cloud.contextTokens - 1)
+        XCTAssertEqual(TierPlanner.sliceTokens(for: oneLeft, on: cloud, instructionTokens: 0), 1)
+    }
+
     func testNegativeInstructionTokensCountAsZero() {
         let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 500)
         XCTAssertEqual(TierPlanner.estimate(task, on: cloud, instructionTokens: -50_000),
                        TierPlanner.estimate(task, on: cloud, instructionTokens: 0))
+        // Just over one request's context: negative instructions must not make it fit in one.
+        let nearlyOne = Fixture.task("n", Fixture.longDocument, input: cloud.contextTokens, output: 500)
+        XCTAssertEqual(TierPlanner.estimate(nearlyOne, on: cloud, instructionTokens: -5_000),
+                       TierPlanner.estimate(nearlyOne, on: cloud, instructionTokens: 0))
     }
 
     func testExtremeTokenCountsSaturateInsteadOfTrapping() {

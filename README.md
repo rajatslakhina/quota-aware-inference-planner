@@ -12,7 +12,7 @@ Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and t
 2. A long document needs four requests, the app starts it with two left, the third is refused, and the work done by the first two is thrown away.
 3. Two features check "is there quota left?" at the same moment, both see one request, and both spend it.
 
-QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**. Within one launch of the app (or across launches, if the app persists the ledger), and as far as this app's own spending goes, that prevents failures 2 and 3, and for failure 1 guarantees that the last `interactiveReserve` requests are left for interactive work (size the reserve to your largest interactive task); quota spent elsewhere on the device is covered under [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters, not constants in the code.
+QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**. Within one launch of the app (or across launches, if the app persists the ledger), and as far as this app's own spending goes, that prevents failures 2 and 3, and for failure 1 guarantees that the last `interactiveReserve` requests are left for interactive work (size the reserve to your largest interactive task; a backend that charges background work more than it reserved can still eat into it, see [Honest limits](#honest-limits)); quota spent elsewhere on the device is covered under [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters, not constants in the code.
 
 > **Demo app:** (added after the companion repo is pushed)
 
@@ -22,7 +22,7 @@ Who gets the scarce cloud requests is a product decision, and today it is usuall
 
 - **One place decides.** Feature code describes a task (tokens, class, data policy, needs reasoning); it never picks a model.
 - **Every decision is explained.** Each tier the planner looks at gets a reason (`dataPolicy`, `qualityBelowThreshold(0.55, 0.80)`, `interactiveReserve(needed: 1, available: 0)`, …). The coordinator keeps a bounded audit log of plans and outcomes, grouped by submission.
-- **Quality gates come from evals, not vibes.** A tier is used for a feature only if that feature's offline eval score on that tier meets the feature's bar. A tier with no score is never used.
+- **Quality gates come from offline eval scores.** A tier is used for a feature only if that feature's offline eval score on that tier meets the feature's bar. A tier with no score is never used.
 - **Privacy fails closed.** Every task must declare a `DataPolicy`; there is no default that lets data reach a third party by omission.
 
 ## How it works
@@ -51,7 +51,7 @@ InferenceTask ──► TierPlanner (pure) ──► Plan ──► InferenceCoo
 The decision rules, in the order the planner applies them:
 
 1. Try tiers cheapest first: on device, then PCC, then the external API. Pick the first that passes every gate.
-2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit.
+2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit. The planner prices the split; the app's adapter performs it (see the limits).
 3. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not take the last `interactiveReserve` requests.
 4. The external API is for interactive work only (configurable), has its own daily cap, and is skipped if the user chose "Never"; otherwise it needs consent. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`), and a standing "Never" always wins over a one-time approval; either way it covers both the cost and sending that task's data to the third-party provider.
 5. Skip a tier that passes all of the above but is cooling down after a failure; only then ask for consent.
@@ -63,6 +63,8 @@ The decision rules, in the order the planner applies them:
 | A tier that passes every gate (budget included, consent not refused) is only cooling down | Told when it recovers | Deferred until it recovers, or the reset if sooner |
 | PCC was ruled out only by its budget | Refused with how many requests it needs and how many are left (or that no day is big enough) | Deferred to the reset (refused if no day can ever fit it) |
 | Anything else, including a spent external cap as the only passing tier | `noEligibleTier` | `noEligibleTier` |
+
+If a tier already failed during the same `submit` call, the cool-down and `noEligibleTier` cases come back as `.failed` with the last failure instead.
 
 ## Design decisions and trade-offs
 
@@ -101,7 +103,8 @@ The decision rules, in the order the planner applies them:
 
 **Accounting**
 
-- **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`), so an underestimate shows up as an overcharge, not as an overrun of the reservation check. Headroom never goes negative.
+- **The adapter does the splitting.** The planner decides how many map requests a task needs; the app's backend adapter splits the input, in slices of at most `TierPlanner.sliceTokens(for:on:instructionTokens:)`, and must make no more than `estimate.requests` metered calls. An adapter that splits differently can spend more than was reserved.
+- **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`), so an underestimate shows up as an overcharge, not as an overrun of the reservation check. Headroom never goes negative, but an overcharge by background work can use up the interactive reserve.
 - **One reduce level only.** If the map outputs do not fit one reduce request, the task does not fit that tier.
 - **A failed or cancelled call is released, not charged.** If the provider charged for a failed or cancelled request, the ledger only learns it if the provider reports counts.
 - **Concurrent tasks can be counted twice until the reset.** A report that arrives while other metered tasks are in flight may already include their requests, and those tasks are charged again when they commit. The error is conservative (fewer admissions, never more), and it cannot happen with a provider that reports no counts, as Apple's does not.
@@ -117,16 +120,16 @@ The decision rules, in the order the planner applies them:
 
 ## Verification
 
-- **111 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.16.
+- **113 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.17.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 105 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 105 of 105 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 107 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 107 of 107 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.16")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.17")
 ```
 
 ```swift

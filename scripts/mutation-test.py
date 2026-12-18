@@ -194,6 +194,8 @@ MUTANTS = [
     ("QuotaLedger.swift", "case .background: max(0, Saturating.subtract(headroom, interactiveReserve))", "case .background: Saturating.subtract(headroom, interactiveReserve)", "background availability goes negative inside the reserve"),
     ("TierPlanner.swift", "guard capability.supportsChunking else { return nil }", "guard capability.supportsChunking || true else { return nil }", "a tier that cannot chunk is planned as map-reduce"),
     ("Model.swift", "lhs.rawValue < rhs.rawValue", "lhs.rawValue > rhs.rawValue", "tiers sort most expensive first"),
+    ("InferenceCoordinator.swift", "                settle(assignment.tier, reservation, charging: nil)\n                advanceLedgers(to: clock())\n", "                settle(assignment.tier, reservation, charging: nil)\n", "a refusal after the reset is compared with the old period"),
+    ("TierPlanner.swift", "return slice > 0 ? slice : nil", "return slice >= 0 ? slice : nil", "a slice with no room for input is offered"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",

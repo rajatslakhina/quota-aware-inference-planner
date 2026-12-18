@@ -144,6 +144,17 @@ public struct TierPlanner: Sendable {
     /// Chunked tasks are planned as map-reduce: each map request carries the instructions, a slice
     /// of the input and room for `outputTokens`; one reduce request then reads every map output.
     /// If the reduce request would not fit either, the task does not fit (no multi-level reduce).
+    /// Input tokens each map request may carry when `task` is chunked on `capability`, or nil if
+    /// the output and instructions leave no room for input. The planner only prices the split;
+    /// the app's adapter performs it, in slices of at most this size, and must make no more than
+    /// `estimate.requests` metered calls for the reservation to cover them.
+    public static func sliceTokens(for task: InferenceTask, on capability: TierCapability,
+                                   instructionTokens: Int) -> Int? {
+        let slice = Saturating.subtract(Saturating.subtract(capability.contextTokens, task.outputTokens),
+                                        max(0, instructionTokens))
+        return slice > 0 ? slice : nil
+    }
+
     public static func estimate(_ task: InferenceTask, on capability: TierCapability,
                                 instructionTokens: Int) -> RequestEstimate? {
         let context = capability.contextTokens
@@ -151,9 +162,8 @@ public struct TierPlanner: Sendable {
         let single = Saturating.add(Saturating.add(task.inputTokens, task.outputTokens), overhead)
         if single <= context { return RequestEstimate(requests: 1, chunks: 1) }
         guard capability.supportsChunking else { return nil }
-        let sliceTokens = Saturating.subtract(Saturating.subtract(context, task.outputTokens), overhead)
-        // ceilDivide answers nil for a slice of zero or fewer tokens: no room is left for input.
-        guard let chunks = Saturating.ceilDivide(task.inputTokens, by: sliceTokens) else { return nil }
+        guard let slice = sliceTokens(for: task, on: capability, instructionTokens: overhead),
+              let chunks = Saturating.ceilDivide(task.inputTokens, by: slice) else { return nil }
         // Each map output is up to outputTokens; the reduce request reads all of them.
         let reduceInput = Saturating.multiply(chunks, task.outputTokens)
         let reduce = Saturating.add(Saturating.add(reduceInput, task.outputTokens), overhead)
