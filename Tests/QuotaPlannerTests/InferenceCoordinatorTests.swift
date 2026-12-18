@@ -235,7 +235,8 @@ final class InferenceCoordinatorTests: XCTestCase {
         let external = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
         let coordinator = makeCoordinator(allowance: 0, reserve: 0, external: external)
         let result = await coordinator.submit(longDocument, allowExternalOnce: true)
-        guard case .refused = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(result, .failed(lastError: "quota limit reached on External API"),
+                       "the user is told the external API failed, not that PCC is out until midnight")
         let status = await coordinator.status()
         XCTAssertEqual(status.external.used, 0, "a third-party rate limit must not burn the app's daily cap")
         XCTAssertNotNil(status.unavailableUntil[.externalAPI])

@@ -167,6 +167,28 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(plan.decision, .refuse(.noEligibleTier))
     }
 
+    func testBackgroundTaskThatCanNeverFitIsRefusedEvenWhileTiersCoolDown() {
+        // 6 requests; background may never have more than 4. Neither PCC's nor the external
+        // API's cool-down (a tier background work may not use) should turn that into a wait.
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.longDocument, .background, input: 150_000, output: 1_000)
+        let externalCooling = planner.plan(task, context: Fixture.context(unavailable: [.externalAPI: until]))
+        XCTAssertEqual(skip(externalCooling, .externalAPI), .taskClassNotAllowed)
+        XCTAssertEqual(externalCooling.decision, .refuse(.exceedsDailyAllowance(needed: 6, allowance: 4)))
+        let cloudCooling = planner.plan(task, context: Fixture.context(unavailable: [.privateCloud: until]))
+        XCTAssertEqual(skip(cloudCooling, .privateCloud), .unavailable(until: until))
+        XCTAssertEqual(cloudCooling.decision, .refuse(.exceedsDailyAllowance(needed: 6, allowance: 4)))
+    }
+
+    func testInteractiveTaskPrefersARecoveringTierOverAQuotaRefusal() {
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(5), consent: .granted,
+                                                               unavailable: [.externalAPI: until]))
+        XCTAssertEqual(skip(plan, .privateCloud), .quotaInsufficient(needed: 3, available: 0))
+        XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: until)))
+    }
+
     func testInteractiveTaskLargerThanTheWholeAllowanceSaysSo() {
         let task = Fixture.task("t", Fixture.longDocument, input: 150_000, output: 1_000, policy: .appleOnly)
         let plan = planner.plan(task, context: Fixture.context())

@@ -63,9 +63,12 @@ final class RequestEstimateTests: XCTestCase {
         XCTAssertNil(TierPlanner.estimate(task, on: cloud, instructionTokens: 512))
     }
 
-    func testOutputLargerThanTheContextIsRejectedInsteadOfDividingByZero() {
+    func testOutputThatLeavesNoRoomForInputIsRejectedInsteadOfDividingByZero() {
+        // 32_256 output + 512 instructions fill the 32_768 context exactly: the input slice is 0.
         let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 32_256)
         XCTAssertNil(TierPlanner.estimate(task, on: cloud, instructionTokens: 512))
+        let larger = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 40_000)
+        XCTAssertNil(TierPlanner.estimate(larger, on: cloud, instructionTokens: 512))
     }
 
     func testExtremeTokenCountsSaturateInsteadOfTrapping() {

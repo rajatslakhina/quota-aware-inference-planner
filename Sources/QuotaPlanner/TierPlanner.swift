@@ -159,31 +159,49 @@ public struct TierPlanner: Sendable {
         var consentCandidate: TierAssignment?
         /// Requests PCC would need, if PCC was skipped only for budget.
         var quotaShortfall: Int?
-        /// Earliest end of a cool-down on a tier that would otherwise have been eligible.
-        var coolingDownUntil: Date?
+        /// Requests PCC would need, whenever the task passes PCC's policy, quality and fit gates
+        /// (whether or not PCC then had the budget or was cooling down).
+        var privateCloudRequests: Int?
+        /// Tiers that would otherwise have been eligible but are cooling down, and until when.
+        var coolingDown: [InferenceTier: Date] = [:]
+    }
+
+    /// Requests a task class can ever have from PCC in one period.
+    private static func ceiling(for taskClass: TaskClass, quota: QuotaSnapshot) -> Int {
+        switch taskClass {
+        case .interactive: quota.allowance
+        case .background: max(0, Saturating.subtract(quota.allowance, quota.interactiveReserve))
+        }
     }
 
     private func fallbackDecision(for task: InferenceTask, context: PlanningContext, notes: Notes) -> PlanDecision {
         if let candidate = notes.consentCandidate { return .askConsent(candidate) }
         let quota = context.privateCloud
+        let ceiling = Self.ceiling(for: task.taskClass, quota: quota)
+        // A cooling PCC only matters if this task could ever fit this class's share of a day.
+        let privateCloudCanEverTakeIt = notes.privateCloudRequests.map { $0 <= ceiling } ?? false
+        let recovering = notes.coolingDown
+            .filter { $0.key != .privateCloud || privateCloudCanEverTakeIt }
+            .values.min()
+
         switch task.taskClass {
         case .background:
             // Retry at the earliest time something changes: a cool-down ending, or the reset.
-            if let until = notes.coolingDownUntil { return .deferUntil(min(until, quota.resetDate)) }
-            guard let needed = notes.quotaShortfall else { return .refuse(.noEligibleTier) }
+            if let until = recovering { return .deferUntil(min(until, quota.resetDate)) }
+            guard let needed = notes.quotaShortfall ?? notes.privateCloudRequests else { return .refuse(.noEligibleTier) }
             // After the reset this task class can have everything except the interactive reserve.
-            let ceiling = max(0, Saturating.subtract(quota.allowance, quota.interactiveReserve))
             return needed <= ceiling
                 ? .deferUntil(quota.resetDate)
                 : .refuse(.exceedsDailyAllowance(needed: needed, allowance: ceiling))
         case .interactive:
-            if let needed = notes.quotaShortfall {
-                return needed <= quota.allowance
+            // A tier that recovers in seconds beats "come back after midnight".
+            if let until = recovering { return .refuse(.temporarilyUnavailable(until: until)) }
+            if let needed = notes.quotaShortfall ?? notes.privateCloudRequests {
+                return needed <= ceiling
                     ? .refuse(.quotaInsufficient(needed: needed, available: quota.available(for: .interactive),
                                                  resetDate: quota.resetDate))
-                    : .refuse(.exceedsDailyAllowance(needed: needed, allowance: quota.allowance))
+                    : .refuse(.exceedsDailyAllowance(needed: needed, allowance: ceiling))
             }
-            if let until = notes.coolingDownUntil { return .refuse(.temporarilyUnavailable(until: until)) }
             return .refuse(.noEligibleTier)
         }
     }
@@ -204,8 +222,12 @@ public struct TierPlanner: Sendable {
             return .skipped(.contextTooLarge(neededTokens: single, limit: capability.contextTokens))
         }
         let assignment = TierAssignment(tier: tier, estimate: estimate)
+        if tier == .externalAPI, !configuration.externalAllowedFor.contains(task.taskClass) {
+            return .skipped(.taskClassNotAllowed)
+        }
+        if tier == .privateCloud { notes.privateCloudRequests = estimate.requests }
         if let until = context.unavailableUntil[tier], until > context.now {
-            notes.coolingDownUntil = min(notes.coolingDownUntil ?? until, until)
+            notes.coolingDown[tier] = until
             return .skipped(.unavailable(until: until))
         }
 
@@ -224,7 +246,6 @@ public struct TierPlanner: Sendable {
             }
             return .selected(assignment)
         case .externalAPI:
-            guard configuration.externalAllowedFor.contains(task.taskClass) else { return .skipped(.taskClassNotAllowed) }
             let available = context.external.available(for: task.taskClass)
             guard estimate.requests <= available else {
                 return .skipped(.dailyCapReached(needed: estimate.requests, available: available))

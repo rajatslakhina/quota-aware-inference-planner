@@ -132,7 +132,7 @@ public struct QuotaPlannerDashboard: View {
         } header: {
             Text("External API (standing answer)")
         } footer: {
-            Text("The external API sends a task's data to a third-party provider and is paid for. It is tried only for interactive work, after the device and Private Cloud Compute are ruled out. \"Ask\" offers a one-time approval each time.")
+            Text("The external API sends a task's data to a third-party provider and is paid for. It is tried only after the device and Private Cloud Compute are ruled out (and, by default, only for interactive work). \"Ask\" offers a one-time approval each time.")
         }
     }
 
