@@ -206,6 +206,8 @@ MUTANTS = [
     ("InferenceCoordinator.swift", "        case .temporarilyUnavailable: true\n", "        case .temporarilyUnavailable: false\n", "a cool-down after a failure hides the failure"),
     ("InferenceCoordinator.swift", "        case .quotaInsufficient: false\n", "        case .quotaInsufficient: true\n", "a quota refusal after a failure is reported as the failure"),
     ("InferenceCoordinator.swift", "        case .exceedsDailyAllowance: false\n", "        case .exceedsDailyAllowance: true\n", "a task bigger than the allowance is reported as a failure"),
+    ("QuotaLedger.swift", "used = Saturating.add(used, max(0, actual))", "used = Saturating.add(used, actual)", "a negative charge through the ledger refunds quota"),
+    ("QuotaLedger.swift", "if after.reserved != expected {", "if false {", "the invariant check misses an unrecorded reservation"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",

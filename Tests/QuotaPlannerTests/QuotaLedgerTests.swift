@@ -36,6 +36,14 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.snapshot.reserved, 1)
     }
 
+    func testNegativeChargeThroughTheLedgerRefundsNothing() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .reserved)
+        XCTAssertTrue(ledger.commit(id1, actual: -3))
+        XCTAssertEqual(ledger.used, 0)
+        XCTAssertEqual(ledger.snapshot.headroom, 5)
+    }
+
     func testCommitChargesWhatTheProviderReportedNotTheEstimate() {
         var ledger = Fixture.ledger(allowance: 5, reserve: 0)
         _ = ledger.reserve(1, for: .interactive, id: id1)
