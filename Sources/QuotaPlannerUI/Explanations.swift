@@ -13,13 +13,13 @@ public extension SkipReason {
             "Eval score \(score.formatted(.number.precision(.fractionLength(2)))) is below the \(threshold.formatted(.number.precision(.fractionLength(2)))) bar."
         case .unevaluated: "No eval score for this feature here, so it is not trusted."
         case .contextTooLarge(let needed, let limit): "Needs \(needed.formatted()) tokens; holds \(limit.formatted())."
-        case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud requests; \(available) left today."
+        case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud \(needed.requestsWord); \(available) left today."
         case .interactiveReserve(let needed, let available):
             "Needs \(needed); background work may use \(available). The rest is kept for what you ask next."
         case .taskClassNotAllowed: "This kind of task may not use the paid tier."
         case .consentDenied: "You chose never to use the external API."
         case .consentNotAsked: "Would work, but sends this task's data to a third party and costs money, so it needs your OK."
-        case .dailyCapReached(let needed, let available): "Needs \(needed) paid requests; the app's cap leaves \(available)."
+        case .dailyCapReached(let needed, let available): "Needs \(needed) paid \(needed.requestsWord); the app's cap leaves \(available)."
         }
     }
 }
@@ -30,10 +30,10 @@ public extension RefusalReason {
         case .quotaInsufficient(let needed, let available, let resetDate):
             available == 0
                 ? "No cloud requests are free today (used or in flight). More at \(resetDate.shortTime)."
-                : "Needs \(needed) cloud requests; only \(available) left today. More at \(resetDate.shortTime)."
+                : "Needs \(needed) cloud \(needed.requestsWord); only \(available) left today. More at \(resetDate.shortTime)."
         case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
-            "Needs \(needed) cloud requests; at most \(allowance) are available in a day at the current allowance."
+            "Needs \(needed) cloud \(needed.requestsWord); at most \(allowance) are available in a day at the current allowance."
         case .noEligibleTier: "No tier can run this task."
         }
     }
@@ -110,4 +110,9 @@ extension Date {
     var shortTime: String { formatted(date: .omitted, time: .shortened) }
     /// Weekday and time ("Sat, 12:00 AM"), so a reset that has happened is visible on screen.
     var shortDayTime: String { formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+}
+
+extension Int {
+    /// "request" for one, "requests" otherwise.
+    var requestsWord: String { self == 1 ? "request" : "requests" }
 }
