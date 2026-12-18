@@ -144,8 +144,6 @@ MUTANTS = [
      "background work for exactly the headroom is told quota is insufficient"),
     ("TierPlanner.swift", "            return needed <= ceiling\n", "            return needed < ceiling\n",
      "background work that exactly fits its daily ceiling is refused"),
-    ("TierPlanner.swift", "guard sliceTokens > 0,", "guard sliceTokens >= 0,",
-     "a zero-token slice is accepted"),
     ("InferenceCoordinator.swift", "unavailableUntil.filter { $0.value > now }", "unavailableUntil.filter { $0.value >= now }",
      "a cool-down ending exactly now is still reported"),
     ("QuotaLedger.swift", "public var isApproachingLimit: Bool { headroom <= interactiveReserve }", "public var isApproachingLimit: Bool { headroom < interactiveReserve }",

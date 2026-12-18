@@ -213,6 +213,12 @@ final class QuotaLedgerTests: XCTestCase {
                        Fixture.start.addingTimeInterval(Fixture.day))
         XCTAssertEqual(ResetSchedule.every(-5, from: Fixture.start).nextReset(after: Fixture.start),
                        Fixture.start.addingTimeInterval(Fixture.day))
+        // Away from the origin the fallback schedule still resets one day after the origin.
+        let later = Fixture.start.addingTimeInterval(100)
+        XCTAssertEqual(ResetSchedule.every(0, from: Fixture.start).nextReset(after: later),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+        XCTAssertEqual(ResetSchedule.every(-3_600, from: Fixture.start).nextReset(after: later),
+                       Fixture.start.addingTimeInterval(Fixture.day))
     }
 
     func testScheduleThatAnswersInThePastFallsBackToOneDay() {

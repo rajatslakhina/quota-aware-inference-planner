@@ -151,9 +151,8 @@ public struct TierPlanner: Sendable {
         if single <= context { return RequestEstimate(requests: 1, chunks: 1) }
         guard capability.supportsChunking else { return nil }
         let sliceTokens = Saturating.subtract(Saturating.subtract(context, task.outputTokens), overhead)
-        guard sliceTokens > 0, let chunks = Saturating.ceilDivide(task.inputTokens, by: sliceTokens) else {
-            return nil
-        }
+        // ceilDivide answers nil for a slice of zero or fewer tokens: no room is left for input.
+        guard let chunks = Saturating.ceilDivide(task.inputTokens, by: sliceTokens) else { return nil }
         // Each map output is up to outputTokens; the reduce request reads all of them.
         let reduceInput = Saturating.multiply(chunks, task.outputTokens)
         let reduce = Saturating.add(Saturating.add(reduceInput, task.outputTokens), overhead)
