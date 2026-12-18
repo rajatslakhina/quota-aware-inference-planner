@@ -176,7 +176,7 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(skip(externalCooling, .externalAPI), .taskClassNotAllowed)
         XCTAssertEqual(externalCooling.decision, .refuse(.exceedsDailyAllowance(needed: 6, allowance: 4)))
         let cloudCooling = planner.plan(task, context: Fixture.context(unavailable: [.privateCloud: until]))
-        XCTAssertEqual(skip(cloudCooling, .privateCloud), .unavailable(until: until))
+        XCTAssertEqual(skip(cloudCooling, .privateCloud), .quotaInsufficient(needed: 6, available: 4))
         XCTAssertEqual(cloudCooling.decision, .refuse(.exceedsDailyAllowance(needed: 6, allowance: 4)))
     }
 
@@ -187,6 +187,26 @@ final class TierPlannerTests: XCTestCase {
                                                                unavailable: [.externalAPI: until]))
         XCTAssertEqual(skip(plan, .privateCloud), .quotaInsufficient(needed: 3, available: 0))
         XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: until)))
+    }
+
+    func testCoolDownOnATierTheUserRefusedIsNotReportedAsRecovering() {
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(5), consent: .denied,
+                                                               unavailable: [.externalAPI: until]))
+        XCTAssertEqual(skip(plan, .externalAPI), .consentDenied)
+        XCTAssertEqual(plan.decision, .refuse(.quotaInsufficient(needed: 3, available: 0,
+                                                                 resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+    }
+
+    func testBackgroundTaskWithNoQuotaWaitsForTheResetNotForACoolDown() {
+        // PCC is cooling down and also has no room for background work: waking at the end of the
+        // cool-down would only defer again.
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.digest, .background, input: 9_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(4), unavailable: [.privateCloud: until]))
+        XCTAssertEqual(skip(plan, .privateCloud), .interactiveReserve(needed: 1, available: 0))
+        XCTAssertEqual(plan.decision, .deferUntil(Fixture.start.addingTimeInterval(Fixture.day)))
     }
 
     func testInteractiveTaskLargerThanTheWholeAllowanceSaysSo() {

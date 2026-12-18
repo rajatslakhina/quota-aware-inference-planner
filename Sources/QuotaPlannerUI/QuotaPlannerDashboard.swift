@@ -25,8 +25,11 @@ final class DashboardModel {
         await refresh()
     }
 
+    var onConsentChange: (@MainActor (ExternalConsent) -> Void)?
+
     func setConsent(_ consent: ExternalConsent) async {
         await coordinator.setConsent(consent)
+        onConsentChange?(consent)
         await refresh()
     }
 
@@ -57,13 +60,18 @@ public struct QuotaPlannerDashboard: View {
     ///   - autoRun: task ids to submit one after another when the screen appears (scripted demos).
     ///   - onJumpToReset: if set, a button that asks the host to move its clock to the next reset
     ///     and return the new time; deferred tasks that can now run are then submitted again.
+    ///   - onConsentChange: called when the user changes the standing answer, so the host can
+    ///     save it and pass it back as `InferenceCoordinator(consent:)` at the next launch.
     public init(
         coordinator: InferenceCoordinator,
         tasks: [InferenceTask],
         autoRun: [String] = [],
-        onJumpToReset: (@MainActor () async -> Date)? = nil
+        onJumpToReset: (@MainActor () async -> Date)? = nil,
+        onConsentChange: (@MainActor (ExternalConsent) -> Void)? = nil
     ) {
-        _model = State(initialValue: DashboardModel(coordinator: coordinator))
+        let model = DashboardModel(coordinator: coordinator)
+        model.onConsentChange = onConsentChange
+        _model = State(initialValue: model)
         self.tasks = tasks
         self.autoRun = autoRun
         self.onJumpToReset = onJumpToReset

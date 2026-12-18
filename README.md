@@ -55,7 +55,7 @@ The decision rules, in the order the planner applies them:
 3. Skip a tier that would qualify but is cooling down after a failure.
 4. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not take the last `interactiveReserve` requests.
 5. The external API is for interactive work only (configurable), needs the user's consent, and has its own daily cap. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`); either way it covers both the cost and sending that task's data to the third-party provider.
-6. If nothing ran: ask for consent if the external API would work. Otherwise, if a tier that could take the task is only cooling down, background work is deferred until it recovers (or the reset, if sooner) and interactive work is told when it recovers. Failing that, background work is deferred to the reset, unless it is bigger than background work can ever have in one day; interactive work is refused with the reason (how many requests it needs and how many are left, or that it is bigger than any day allows).
+6. If nothing ran: ask for consent if the external API would work. Otherwise, if a tier that would take the task right now (budget and consent included) is only cooling down, background work is deferred until it recovers (or the reset, if sooner) and interactive work is told when it recovers. Failing that, background work is deferred to the reset, unless it is bigger than background work can ever have in one day; interactive work is refused with the reason (how many requests it needs and how many are left, or that it is bigger than any day allows).
 
 ## Design decisions and trade-offs
 
@@ -86,6 +86,7 @@ The decision rules, in the order the planner applies them:
 - **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
 - **A reservation open at the reset is charged to the new period** (conservative: the provider may count it in either).
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
+- **A PCC failure can send interactive work to the paid tier.** If PCC fails for any reason (not only a spent quota), it cools down, and an interactive task with an `.anyProvider` policy moves on to the external API for that period: with a standing "allow" it runs there at once, otherwise the user is asked. `needsConsent` does not say whether PCC was out of quota or only cooling down.
 - **Cool-down is a fixed interval** (default 60 s), not exponential backoff, and the external cap counts requests, not money.
 
 ## Verification

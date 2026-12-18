@@ -18,9 +18,10 @@ final class InferenceCoordinatorTests: XCTestCase {
 
     private let longDocument = Fixture.task("doc", Fixture.longDocument, input: 9_000)
 
-    /// Twenty interactive submissions arrive together; each needs one cloud request and the
-    /// backend holds every call open, so all twenty are planned before any finishes. Only the
-    /// five that reserved first may run on Private Cloud Compute.
+    /// Twenty interactive submissions arrive together, each needing one cloud request. The backend
+    /// holds the admitted calls open until five are in flight at once, so the five reservations
+    /// overlap; the other fifteen find no headroom and ask for consent. Without the reservation,
+    /// all twenty would be planned onto Private Cloud Compute.
     func testConcurrentSubmissionsNeverSpendMoreThanTheAllowance() async {
         let cloud = ScriptedBackend(holdUntilInFlight: 5)
         let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
@@ -142,6 +143,9 @@ final class InferenceCoordinatorTests: XCTestCase {
         let result = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
         let calls = await failing.calls
         XCTAssertEqual(calls, 3, "one attempt per tier, then every tier is cooling down")
+        let records = await coordinator.status().records
+        XCTAssertEqual(records.last?.evaluations.count, 3,
+                       "the submission ended on a fresh plan that saw all three tiers cooling, not on the attempt limit")
         XCTAssertEqual(result, .failed(lastError: "down"))
         let status = await coordinator.status()
         XCTAssertEqual(status.privateCloud.reserved, 0)
@@ -174,6 +178,19 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(used, 1)
     }
 
+    func testQuotaReportsAreAppliedPerTierAndIgnoredForTheDevice() async {
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, externalCap: 20)
+        let reset = Fixture.start.addingTimeInterval(Fixture.day)
+        await coordinator.observe(QuotaStatus(used: 7, allowance: 10, resetDate: reset), for: .externalAPI)
+        await coordinator.observe(QuotaStatus(used: 2, allowance: 5, resetDate: reset), for: .privateCloud)
+        await coordinator.observe(QuotaStatus(used: 9, allowance: 9, resetDate: reset), for: .onDevice)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 7)
+        XCTAssertEqual(status.external.allowance, 10)
+        XCTAssertEqual(status.privateCloud.used, 2)
+        XCTAssertEqual(status.privateCloud.allowance, 5)
+    }
+
     func testPreviewReservesNothing() async {
         let coordinator = makeCoordinator()
         let plan = await coordinator.preview(longDocument)
@@ -184,8 +201,8 @@ final class InferenceCoordinatorTests: XCTestCase {
     }
 
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
-        // The request was made at 23:59; by the time the provider says "limit reached" (no count),
-        // the ledger has moved to the new day. Only the old day may be marked spent.
+        // The request was made just before the reset; by the time the provider says "limit
+        // reached" (no count), the ledger has moved to the new day. Only the old day may be spent.
         let clock = TestClock(Fixture.start)
         let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(nil)))])
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
