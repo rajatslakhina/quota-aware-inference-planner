@@ -29,8 +29,8 @@ public extension RefusalReason {
         switch self {
         case .quotaInsufficient(let needed, let available, let resetDate):
             available == 0
-                ? "No cloud requests are available to this task today (used, in flight or kept for what you ask next). More at \(resetDate.shortTime)."
-                : "Needs \(needed) cloud \(needed.requestsWord); only \(available) available to this task today. More at \(resetDate.shortTime)."
+                ? "No cloud requests are available to this task today (used, in flight or kept for what you ask next). More at \(resetDate.shortDayTime)."
+                : "Needs \(needed) cloud \(needed.requestsWord); only \(available) available to this task today. More at \(resetDate.shortDayTime)."
         case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
             "Needs \(needed) cloud \(needed.requestsWord); at most \(allowance) are available to this kind of task in a day at the current allowance."
@@ -46,7 +46,7 @@ public extension DecisionRecord.Outcome {
             requests == 0 ? "Ran \(tier.where) (free)." : "Ran \(tier.where), charged \(requests) request\(requests == 1 ? "" : "s")."
         case .fellBack(let failure): "\(failure.explanation); planning again."
         case .askedConsent(let tier): "Asked for your OK to use \(tier.name)."
-        case .deferred(let until): "Deferred: can run at \(until.shortTime)."
+        case .deferred(let until): "Deferred: can run from \(until.shortDayTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
         case .failed(let failure): "Failed: \(failure.explanation)."
@@ -74,7 +74,7 @@ public extension SubmissionResult {
                 ? "Done \(tier.where)."
                 : "Done \(tier.where) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
         case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier.name)."
-        case .deferred(let until): "Deferred: can run at \(until.shortTime)."
+        case .deferred(let until): "Deferred: can run from \(until.shortDayTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
         case .failed(let failure): "Failed: \(failure.explanation)."

@@ -62,8 +62,9 @@ public enum SubmissionResult: Sendable, Equatable {
     case deferred(until: Date)
     case refused(RefusalReason)
     case cancelled
-    /// Every tier that could take the task failed during this call (failed tiers cool down; a
-    /// Private Cloud Compute quota refusal marks the period spent instead). Carries the last failure.
+    /// Every tier that could take the task failed during this call. Carries the last failure.
+    /// Failed tiers cool down; a Private Cloud Compute quota refusal adopts the provider's count,
+    /// or marks the period spent when it carries none.
     case failed(FailureReason)
 }
 
