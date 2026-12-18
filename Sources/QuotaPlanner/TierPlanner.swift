@@ -109,7 +109,8 @@ public struct PlanningContext: Sendable {
     public var external: QuotaSnapshot
     public var consent: ExternalConsent
     /// Tiers in a failure cool-down, and until when. A tier is only reported as cooling down if
-    /// it would otherwise take the task now (every other gate passes).
+    /// it would otherwise take the task now (every other gate passes); an external tier still
+    /// waiting for consent also counts.
     public var unavailableUntil: [InferenceTier: Date]
     public var now: Date
 

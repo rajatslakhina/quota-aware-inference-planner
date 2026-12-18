@@ -156,6 +156,20 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.snapshot.available(for: .background), 4)
     }
 
+    func testMarkExhaustedNeverLowersAnOvercharge() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .reserved)
+        XCTAssertTrue(ledger.commit(id1, actual: 9))
+        ledger.markExhausted()
+        XCTAssertEqual(ledger.used, 9)
+    }
+
+    func testTiersAreOrderedCheapestFirst() {
+        XCTAssertLessThan(InferenceTier.onDevice, .privateCloud)
+        XCTAssertLessThan(InferenceTier.privateCloud, .externalAPI)
+        XCTAssertFalse(InferenceTier.externalAPI < .onDevice)
+    }
+
     func testMarkExhaustedSpendsTheRestOfThePeriod() {
         var ledger = Fixture.ledger(allowance: 5, reserve: 0)
         ledger.markExhausted()

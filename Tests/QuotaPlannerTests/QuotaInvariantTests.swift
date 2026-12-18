@@ -94,6 +94,8 @@ final class QuotaInvariantTests: XCTestCase {
         XCTAssertEqual(QuotaInvariants.check(before: snapshot, after: snapshot, amount: 3, taskClass: .interactive, succeeded: false),
                        [.spuriousRefusal(amount: 3, available: 3)])
         XCTAssertEqual(QuotaInvariants.check(before: snapshot, after: snapshot, amount: 4, taskClass: .interactive, succeeded: false), [])
+        XCTAssertEqual(QuotaInvariants.check(before: snapshot, after: snapshot, amount: 0, taskClass: .interactive, succeeded: false), [],
+                       "refusing a zero-request reservation is correct, not spurious")
     }
 }
 

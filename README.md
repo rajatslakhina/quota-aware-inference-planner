@@ -6,7 +6,7 @@
   <img src="docs/demo-asks-before-paying.png" width="280" alt="Demo app: Private Cloud Compute at 0 of 5 left. Analyze contract needs 3 cloud requests, so the app asks before sending it to the external API; each tier shows why it was or was not chosen.">
 </p>
 
-Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and the framework throws `quotaLimitReached` once an app's quota is spent ([Apple: Adding server-side intelligence with Private Cloud Compute](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)). How big that quota is, Apple does not say. An analysis of iOS 27.3 beta 2 by the software researcher pdfu, as reported by Notebookcheck, puts the standard allowance for third-party apps at **5 tokens a day per device**, one token per metered request, raised by iCloud+ storage plans; a single task can need several requests, and the allowance resets around midnight ([Notebookcheck, 27 Nov 2026](https://www.notebookcheck.net/iOS-27-3-beta-reveals-how-Apple-s-daily-Siri-AI-usage-limits-work.1461666.0.html)). Treat that like a free API and three things go wrong on day one:
+Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and the framework throws `quotaLimitReached` once the quota is spent ([Apple: Adding server-side intelligence with Private Cloud Compute](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)). How big that quota is, Apple does not say. An analysis of iOS 27.3 beta 2 by the software researcher pdfu, as reported by Notebookcheck, puts the standard allowance for third-party apps at **5 tokens a day per device**, one token per metered request, raised for users with eligible iCloud+ subscriptions; a single task can need several requests, and the allowance resets around midnight ([Notebookcheck, 27 Nov 2026](https://www.notebookcheck.net/iOS-27-3-beta-reveals-how-Apple-s-daily-Siri-AI-usage-limits-work.1461666.0.html)). Treat that like a free API and three things go wrong on day one:
 
 1. A background summarizer spends the allowance at 7 a.m. and the user's first real question at 9 a.m. gets "limit reached".
 2. A long document needs four requests, the app starts it with two left, the third is refused, and the work done by the first two is thrown away.
@@ -51,11 +51,18 @@ InferenceTask ──► TierPlanner (pure) ──► Plan ──► InferenceCoo
 The decision rules, in the order the planner applies them:
 
 1. Try tiers cheapest first: on device, then PCC, then the external API. Pick the first that passes every gate.
-2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. On device means one request (the eval scores were measured single-pass). PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit.
+2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit.
 3. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not take the last `interactiveReserve` requests.
 4. The external API is for interactive work only (configurable), has its own daily cap, and is skipped if the user chose "Never"; otherwise it needs consent. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`), and a standing "Never" always wins over a one-time approval; either way it covers both the cost and sending that task's data to the third-party provider.
 5. Skip a tier that passes all of the above but is cooling down after a failure; only then ask for consent.
-6. If nothing ran: ask for consent if the external API would work. Otherwise, if a tier that passes every gate (budget included, and consent not refused) is only cooling down, background work is deferred until it recovers (or the reset, if sooner) and interactive work is told when it recovers. Failing that, background work is deferred to the reset, unless it is bigger than background work can ever have in one day; interactive work is refused with the reason (how many requests it needs and how many are left, or that it is bigger than any day allows). If no tier was ruled out only by the PCC budget, either class is refused with `noEligibleTier`; that includes a task whose only passing tier is the external API with its daily cap spent (the cap is a plain skip, not priced into the refusal).
+6. If nothing ran, the result depends on why:
+
+| Why nothing ran | Interactive task | Background task |
+|---|---|---|
+| The external API would work but needs consent | Ask for consent | Ask for consent, only if background work is allowed on the external API (off by default) |
+| A tier that passes every gate (budget included, consent not refused) is only cooling down | Told when it recovers | Deferred until it recovers, or the reset if sooner |
+| PCC was ruled out only by its budget | Refused with how many requests it needs and how many are left (or that no day is big enough) | Deferred to the reset (refused if no day can ever fit it) |
+| Anything else, including a spent external cap as the only passing tier | `noEligibleTier` | `noEligibleTier` |
 
 ## Design decisions and trade-offs
 
@@ -63,13 +70,13 @@ The decision rules, in the order the planner applies them:
 
 **All-or-nothing for chunked work.** A 4-request task waits (or asks to escalate) even when 3 requests are free. Rejected: starting and hoping, which wastes the first chunks when a later one is refused. The cost is some idle quota late in the day; a smaller task can still use it.
 
-**An interactive reserve, not a priority queue.** The budget is per day, not per second, so there is nothing to queue for: what matters is that background work cannot spend the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
+**A floor for interactive work.** The budget is per day, not per second, so there is nothing to queue for: what matters is that background work cannot spend the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
 
 **The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone. The cap is the app's own setting, and a third party's figures describe its own limits (often per API key, across all users), so quota reports that come back from the external API are ignored; only `observe(_:for: .externalAPI)` changes the cap.
 
-**Cheapest passing tier, not best tier.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
+**The cheapest tier that clears the bar wins.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
-**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate, deliberate setting. The cap is a second `QuotaLedger`, so the same tested accounting guards money. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
+**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in the demo's dashboard it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting guards money. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
 
 **The planner is a pure function.** No clock, no I/O: every decision in the tests is a table lookup with no mocks. State lives in the actor.
 
@@ -83,35 +90,43 @@ The decision rules, in the order the planner applies them:
 
 ## Honest limits
 
+**Apple and the provider**
+
 - **This library calls no model.** It does not import FoundationModels or any third-party SDK. The app writes one `InferenceBackend` adapter per tier; the PCC numbers above come from a beta-period analysis and may change. The demo uses simulated backends.
 - **Apple reports a state, not a count.** Apple's `QuotaUsage` says below / approaching / reached, with a reset date that can be empty. A PCC adapter maps `quotaLimitReached` to `BackendFailure.quotaLimitReached(nil)`, and can only report a `QuotaStatus` when it has a count. Between reports, the ledger's own count of what this app spent is the estimate.
 - **Quota spent outside this coordinator can still cut a task short.** The allowance is per device (and grows with iCloud+), so an extension, another app or another coordinator instance can spend it; the iCloud+ extra is also shared across the user's devices and Family Sharing members, so they can spend that part too. If PCC refuses a chunked task part-way for that reason, the coordinator releases the reservation, does not record the requests the earlier chunks used, keeps none of their output, marks the day spent and re-plans the whole task. The reservation prevents this only for spending this coordinator knows about.
 - **One request, one unit.** The ledger counts metered requests. pdfu's tracker notes that cost-based accounting is coming, so simple requests may use less of the allowance; if Apple switches, the estimates and the all-or-nothing check will no longer match what is charged ([pdfu.dev/pcc-vault](https://pdfu.dev/pcc-vault), update of 9 Dec 2026).
 - **The allowance is configuration.** Apple gives apps no count, so `allowance: 5` is the app's assumption. A user on an iCloud+ plan may have more, and the app will under-use it unless it feeds a report with the real allowance (`observe(_:for:)`).
+- **Periods are matched by exact reset date.** The app's `ResetSchedule` must produce the date the provider reports (`dailyMidnight` captures the time zone when it is made). A report whose reset date differs is treated as another period: a later one is adopted, which can lower the count; an earlier one is ignored. A report's reset date is trusted as given: a wrong future date suspends resets until that date (and, after a refusal that contradicts its own count, keeps PCC marked spent until then).
+
+**Accounting**
+
 - **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`), so an underestimate shows up as an overcharge, not as an overrun of the reservation check. Headroom never goes negative.
 - **One reduce level only.** If the map outputs do not fit one reduce request, the task does not fit that tier.
-- **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero: until a report or refusal arrives, neither the interactive reserve nor the all-or-nothing check covers requests spent before the relaunch (Apple's framework sends no counts). Persist `used` and `resetDate` if that matters, or feed a report at launch with `observe(_:for:)` if your provider offers one. The same holds for the external API's daily cap: each relaunch restores it in full unless the app persists it or calls `observe(_:for: .externalAPI)` at launch.
 - **A failed or cancelled call is released, not charged.** If the provider charged for a failed or cancelled request, the ledger only learns it if the provider reports counts.
-- **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
-- **Periods are matched by exact reset date.** The app's `ResetSchedule` must produce the date the provider reports (`dailyMidnight` captures the time zone when it is made). A report whose reset date differs is treated as another period: a later one is adopted, which can lower the count; an earlier one is ignored. A report's reset date is trusted as given: a wrong future date suspends resets until that date (and, after a refusal that contradicts its own count, keeps PCC marked spent until then).
 - **Concurrent tasks can be counted twice until the reset.** A report that arrives while other metered tasks are in flight may already include their requests, and those tasks are charged again when they commit. The error is conservative (fewer admissions, never more), and it cannot happen with a provider that reports no counts, as Apple's does not.
 - **A reservation open at the reset is charged to the new period** (conservative: the provider may count it in either).
+
+**Lifecycle and failure**
+
+- **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero: until a report or refusal arrives, neither the interactive reserve nor the all-or-nothing check covers requests spent before the relaunch (Apple's framework sends no counts). Persist `used` and `resetDate` if that matters, or feed a report at launch with `observe(_:for:)` if your provider offers one. The same holds for the external API's daily cap: each relaunch restores it in full unless the app persists it or calls `observe(_:for: .externalAPI)` at launch.
+- **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
 - **Any tier failure moves interactive work to the next tier for the cool-down.** If the on-device model or PCC fails for any reason (not only a spent quota), that tier cools down and interactive work moves on: from the device to PCC (spending quota), and from PCC to the external API for an `.anyProvider` task (with a standing "allow" it runs there at once, otherwise the user is asked). The planner does not wait for a cheaper tier to recover, and `needsConsent` does not say whether PCC was out of quota or only cooling down.
 - **Cool-down is a fixed interval** (default 60 s), not exponential backoff, and the external cap counts requests, not money.
 
 ## Verification
 
-- **109 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.15.
+- **111 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.16.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 99 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 99 of 99 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 105 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 105 of 105 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
-- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (filled from `gh run view` once the run on the released commit finishes; until then: the last fully green run was on v1.0.8, `99cc145`, all three jobs; on v1.0.12, `3ea372a`, build/test and the iOS build passed and the mutation job ran to its verdict and failed on two surviving mutants, fixed in v1.0.14; the v1.0.11 and v1.0.13 runs never got a macOS runner; the run on v1.0.14 was queued when this was written).
+- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.15")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.16")
 ```
 
 ```swift

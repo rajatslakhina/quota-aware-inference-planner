@@ -249,7 +249,7 @@ private struct FeatureRow: View {
         switch task.dataPolicy {
         case .onDeviceOnly: parts.append("stays on device")
         case .appleOnly: parts.append("Apple only")
-        case .anyProvider: break
+        case .anyProvider: parts.append("external API with your OK")
         }
         return parts.joined(separator: " · ")
     }
