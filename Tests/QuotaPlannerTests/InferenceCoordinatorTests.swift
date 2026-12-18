@@ -404,6 +404,16 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(result, .failed(.backendError(on: .externalAPI, description: "down")))
     }
 
+    func testBackendsOwnCancellationErrorIsATierFailureNotACancellation() async {
+        // The caller is not cancelled; the backend gave up on its own call (e.g. a timeout race).
+        let device = ScriptedBackend(steps: [.fail(CancellationError())])
+        let coordinator = makeCoordinator(onDevice: device)
+        let result = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("\(result)") }
+        let status = await coordinator.status()
+        XCTAssertEqual(status.unavailableUntil[.onDevice], Fixture.start.addingTimeInterval(30))
+    }
+
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
         // The request is made in one period; while it is in flight the clock jumps to the reset
         // and the ledger moves to the new day. The provider then says "limit reached" (no count):

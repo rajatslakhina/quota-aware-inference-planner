@@ -14,16 +14,16 @@ Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and t
 
 QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**.
 
-That prevents failures 2 and 3 for this app's own spending, within one launch (or across launches if the app restores the ledger). For failure 1, the last `interactiveReserve` requests are kept for interactive work; size the reserve to your largest interactive task. Quota spent elsewhere on the device, a backend that charges background work more than it reserved, and a task whose real size is larger than the token counts it was priced with can still get past these guarantees: see [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters.
+That prevents failures 2 and 3 for this app's own spending, within one launch (or across launches if the app restores the ledger). For failure 1, the last `interactiveReserve` requests are kept for interactive work; size the reserve to your largest interactive task. Quota spent elsewhere on the device, a backend that charges any task more than it reserved (which can also use up the interactive reserve), and a task whose real size is larger than the token counts it was priced with can still get past these guarantees: see [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters.
 
 > **Demo app:** (added after the companion repo is pushed)
 
 ## Why this matters
 
-Who gets the scarce cloud requests is a product decision, and today it is usually made by accident: whichever code path happens to run first. An engineering lead needs that decision written down as a policy every feature team goes through, and needs to be able to answer "why did this run on the paid API?" from a log rather than a guess. QuotaPlanner is that policy layer:
+Who gets the scarce cloud requests is a product decision. An engineering lead needs it written down as one policy every feature team goes through, with an audit log that answers "why did this run on the paid API?". QuotaPlanner is that policy layer:
 
 - **One place decides.** Feature code describes a task (tokens, class, data policy, needs reasoning); it never picks a model.
-- **Every decision is explained.** Each tier the planner looks at gets a reason (`dataPolicy`, `qualityBelowThreshold(0.55, 0.80)`, `interactiveReserve(needed: 1, available: 0)`, …). The coordinator keeps a bounded audit log of plans and outcomes, grouped by submission.
+- **Every decision is explained.** Each tier the planner looks at gets a reason (`dataPolicy`, `qualityBelowThreshold(score: 0.55, threshold: 0.80)`, `interactiveReserve(needed: 1, available: 0)`, …). The coordinator keeps a bounded audit log of plans and outcomes, grouped by submission.
 - **Quality gates come from offline eval scores.** A tier is used for a feature only if that feature's offline eval score on that tier meets the feature's bar. A tier with no score is never used.
 - **Privacy fails closed.** Every task must declare a `DataPolicy`; there is no default that lets data reach a third party by omission.
 
@@ -118,23 +118,23 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 - **The audit log keeps backend error text.** A failure is recorded as `backendError(on:description:)` with the error's description, and the dashboard shows it. Adapters must not put task data or credentials in the errors they throw; map provider errors to your own type first.
 - **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero: until a report or refusal arrives, neither the interactive reserve nor the all-or-nothing check covers requests spent before the relaunch (Apple's framework sends no counts). To carry the count across launches, save `used`, `allowance` and `resetDate` from each tier's snapshot and restore them at launch with `coordinator.observe(QuotaStatus(used:allowance:resetDate:), for:)` (a report for the current period only raises the count; a saved earlier period is ignored); a provider report at launch works the same way. The external API's daily cap is restored the same way with `for: .externalAPI`, using the saved `used` and `resetDate` but the cap the app is configured with now (not the saved one, which an update or remote config may have changed); otherwise each relaunch gives it back in full. Requests in flight when the app was terminated are not restored, so if the provider charged them the restored count is low by that much.
-- **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
+- **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation. To signal their own timeout, a backend may throw any error, including `CancellationError`: unless the caller's task was cancelled, the coordinator treats it as a tier failure (cool-down and fallback), not as a cancellation.
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
 - **Any tier failure moves work to the next tier for the cool-down.** If the on-device model or PCC fails for any reason (not only a spent quota), that tier cools down and work moves on: background work from the device to PCC (within its share, spending quota), and interactive work from the device to PCC and from PCC to the external API for an `.anyProvider` task (with a standing "allow" it runs there at once, otherwise the user is asked). The planner does not wait for a cheaper tier to recover, and `needsConsent` does not say whether PCC was out of quota or only cooling down.
 - **Cool-down is a fixed interval** (default 60 s) with no backoff, and the external cap counts requests; it does not track spend.
 
 ## Verification
 
-- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.29.
+- **121 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.30.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 120 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 120 of 120 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 124 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 124 of 124 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.29")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.30")
 ```
 
 ```swift

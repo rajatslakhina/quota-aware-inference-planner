@@ -151,8 +151,8 @@ public actor InferenceCoordinator {
     private var nextSubmission: UInt64 = 0
     private var records: [DecisionRecord] = []
 
-    /// At most one attempt per tier plus one re-plan after the last failure, so a submission
-    /// always ends, whatever the backends do.
+    /// At most this many plans per submission (normally one attempt per tier, then a final
+    /// re-plan), so a submission always ends, whatever the backends do.
     public static let maximumAttempts = InferenceTier.allCases.count + 1
 
     /// - Parameters:
@@ -280,7 +280,10 @@ public actor InferenceCoordinator {
                 record(task, submission, evaluations: plan.evaluations,
                        .completed(tier: assignment.tier, meteredRequests: outcome.meteredRequests))
                 return .completed(tier: assignment.tier, outcome: outcome)
-            } catch is CancellationError {
+            } catch is CancellationError where Task.isCancelled {
+                // Only the caller's own cancellation counts as cancelled. A backend that throws
+                // CancellationError on its own (for example after racing its call against a
+                // timer) falls through to the tier-failure path below.
                 settle(assignment.tier, reservation, charging: nil)
                 record(task, submission, evaluations: plan.evaluations, .cancelled)
                 return .cancelled
