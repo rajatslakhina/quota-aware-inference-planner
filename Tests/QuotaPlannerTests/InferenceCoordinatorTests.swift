@@ -332,6 +332,39 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(reserved, 0, "a preview reserves nothing")
     }
 
+    func testBackgroundWorkWhoseTierFailedIsDeferredForTheCoolDown() async {
+        let cloud = ScriptedBackend(steps: [.fail(TestFailure(description: "down"))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let digest = Fixture.task("d", Fixture.digest, .background, input: 9_000, policy: .appleOnly)
+        let result = await coordinator.submit(digest)
+        XCTAssertEqual(result, .deferred(until: Fixture.start.addingTimeInterval(30)),
+                       "a failure inside the submission does not turn a background cool-down into .failed")
+    }
+
+    func testExternalCapResetsWithTheDay() async {
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, clock: clock)
+        await coordinator.setConsent(.granted)
+        let result = await coordinator.submit(longDocument)
+        guard case .completed(.externalAPI, _) = result else { return XCTFail("\(result)") }
+        let spent = await coordinator.status().external.used
+        XCTAssertEqual(spent, 1)
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        let afterReset = await coordinator.status().external.used
+        XCTAssertEqual(afterReset, 0)
+    }
+
+    func testOnDeviceLimitReachedCoolsTheDeviceDownAndFallsBack() async {
+        let device = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
+        let coordinator = makeCoordinator(onDevice: device)
+        let result = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("\(result)") }
+        let status = await coordinator.status()
+        XCTAssertEqual(status.unavailableUntil[.onDevice], Fixture.start.addingTimeInterval(30))
+        let calls = await device.calls
+        XCTAssertEqual(calls, 1)
+    }
+
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
         // The request is made in one period; while it is in flight the clock jumps to the reset
         // and the ledger moves to the new day. The provider then says "limit reached" (no count):
