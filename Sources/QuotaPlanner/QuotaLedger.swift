@@ -20,7 +20,8 @@ public struct QuotaSnapshot: Sendable, Equatable {
     public let used: Int
     /// Requests promised to tasks that have started but not yet reported what they used.
     public let reserved: Int
-    /// Requests background work may never take: kept for the next thing a person asks for.
+    /// Requests background work may not reserve: kept for the next thing a person asks for (a
+    /// backend that charges background work more than it reserved can still use them up).
     public let interactiveReserve: Int
     public let resetDate: Date
 

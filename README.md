@@ -1,6 +1,6 @@
 # QuotaPlanner — five cloud requests a day
 
-**A quota-aware, three-tier inference planner for an iOS AI feature: on-device model → Apple Private Cloud Compute → a paid third-party API, routed by data policy, eval scores, context size and a daily request budget that background work cannot drain.**
+**A quota-aware, three-tier inference planner for an iOS AI feature: on-device model → Apple Private Cloud Compute → a paid third-party API, routed by data policy, eval scores, context size and a daily request budget whose last requests background work cannot reserve.**
 
 <p align="center">
   <img src="docs/demo-asks-before-paying.png" width="280" alt="Demo app: Private Cloud Compute at 0 of 5 left. Analyze contract needs 3 cloud requests, so the app asks before sending it to the external API; each tier shows why it was or was not chosen.">
@@ -75,7 +75,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 **All-or-nothing for chunked work.** A 4-request task waits (or asks to escalate) even when 3 requests are free. Rejected: starting and hoping, which wastes the first chunks when a later one is refused. The cost is some idle quota late in the day; a smaller task can still use it.
 
-**A floor for interactive work.** The budget is counted per day, with no per-second rate to smooth, so there is nothing to queue for: what matters is that background work cannot spend the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
+**A floor for interactive work.** The budget is counted per day, with no per-second rate to smooth, so there is nothing to queue for: what matters is that background work cannot reserve the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
 
 **The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone. The cap is the app's own setting, and a third party's figures describe its own limits (often per API key, across all users), so quota reports that come back from the external API are ignored; only `observe(_:for: .externalAPI)` changes the cap.
 
@@ -125,7 +125,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.24.
+- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.25.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 120 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 120 of 120 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
@@ -134,7 +134,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.24")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.25")
 ```
 
 ```swift
