@@ -391,7 +391,7 @@ final class InferenceCoordinatorTests: XCTestCase {
                        "the user is told the external API failed, not that PCC is out until midnight")
         let status = await coordinator.status()
         XCTAssertEqual(status.external.used, 0, "a third-party rate limit must not burn the app's daily cap")
-        XCTAssertNotNil(status.unavailableUntil[.externalAPI])
+        XCTAssertEqual(status.unavailableUntil[.externalAPI], Fixture.start.addingTimeInterval(30))
     }
 
     func testOneTimeApprovalRunsExternallyWithoutChangingTheStandingAnswer() async {

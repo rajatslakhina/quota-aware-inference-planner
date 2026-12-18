@@ -56,6 +56,8 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(gate.verdict(for: "f", on: .onDevice), .passes(score: 0.8))
         let nanGate = QualityGate(scores: ["f": [.onDevice: .nan]], thresholds: ["f": 0.8])
         XCTAssertEqual(nanGate.verdict(for: "f", on: .onDevice), .unevaluated)
+        let nanThreshold = QualityGate(scores: ["f": [.onDevice: 0.9]], thresholds: ["f": .nan])
+        XCTAssertEqual(nanThreshold.verdict(for: "f", on: .onDevice), .unevaluated)
     }
 
     func testAppleOnlyDataNeverReachesTheExternalTier() {
@@ -123,6 +125,17 @@ final class TierPlannerTests: XCTestCase {
         let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(5), external: Fixture.ledger(allowance: 1, reserve: 0),
                                                                consent: .granted))
         XCTAssertEqual(plan.decision, .run(TierAssignment(tier: .externalAPI, estimate: RequestEstimate(requests: 1, chunks: 1))))
+    }
+
+    func testSpentExternalCapAsTheOnlyPassingTierIsReportedAsNoEligibleTier() {
+        // Only the PCC budget is priced into the refusal; a spent external cap is a plain skip.
+        let gate = QualityGate(scores: ["f": [.externalAPI: 0.9]], thresholds: ["f": 0.8])
+        let onlyExternal = TierPlanner(configuration: .standard(quality: gate))
+        var cap = Fixture.ledger(allowance: 1, reserve: 0)
+        _ = cap.reserve(1, for: .interactive, id: ReservationID(1))
+        let task = Fixture.task("t", "f", input: 300)
+        let plan = onlyExternal.plan(task, context: Fixture.context(external: cap, consent: .granted))
+        XCTAssertEqual(plan.decision, .refuse(.noEligibleTier))
     }
 
     func testExternalDailyCapIsEnforced() {

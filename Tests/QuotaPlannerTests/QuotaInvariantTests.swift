@@ -88,6 +88,13 @@ final class QuotaInvariantTests: XCTestCase {
         XCTAssertEqual(QuotaInvariants.check(before: before, after: after, amount: 2, taskClass: .interactive, succeeded: true),
                        [.reservationNotRecorded(expected: 2, actual: 1)])
     }
+
+    func testRefusingExactlyWhatIsAvailableIsASpuriousRefusal() {
+        let snapshot = QuotaSnapshot(allowance: 5, used: 2, reserved: 0, interactiveReserve: 0, resetDate: Fixture.start)
+        XCTAssertEqual(QuotaInvariants.check(before: snapshot, after: snapshot, amount: 3, taskClass: .interactive, succeeded: false),
+                       [.spuriousRefusal(amount: 3, available: 3)])
+        XCTAssertEqual(QuotaInvariants.check(before: snapshot, after: snapshot, amount: 4, taskClass: .interactive, succeeded: false), [])
+    }
 }
 
 // MARK: - Deliberately broken ledgers

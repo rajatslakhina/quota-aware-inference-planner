@@ -195,6 +195,7 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(snapshot.reserved, 0)
         XCTAssertEqual(snapshot.interactiveReserve, 0)
         XCTAssertEqual(Fixture.ledger(allowance: -3, reserve: 0).allowance, 0)
+        XCTAssertEqual(Fixture.ledger(allowance: 5, reserve: -2).interactiveReserve, 0)
         XCTAssertEqual(TierCapability(contextTokens: -5, supportsReasoning: false, supportsChunking: false).contextTokens, 0)
         XCTAssertEqual(PlannerConfiguration(capabilities: [:], quality: Fixture.quality, instructionTokens: -5,
                                             externalAllowedFor: []).instructionTokens, 0)
@@ -218,6 +219,10 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ResetSchedule.every(0, from: Fixture.start).nextReset(after: later),
                        Fixture.start.addingTimeInterval(Fixture.day))
         XCTAssertEqual(ResetSchedule.every(-3_600, from: Fixture.start).nextReset(after: later),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+        XCTAssertEqual(ResetSchedule.every(.nan, from: Fixture.start).nextReset(after: later),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+        XCTAssertEqual(ResetSchedule.every(.infinity, from: Fixture.start).nextReset(after: later),
                        Fixture.start.addingTimeInterval(Fixture.day))
     }
 
