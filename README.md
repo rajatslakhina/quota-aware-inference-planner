@@ -56,7 +56,7 @@ InferenceTask ──► TierPlanner (pure) ──► Plan ──► InferenceCoo
 The decision rules, in the order the planner applies them:
 
 1. Try tiers cheapest first: on device, then PCC, then the external API. Pick the first that passes every gate.
-2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit. The planner prices the split; the app's adapter performs it (see the limits).
+2. Skip a tier with no `TierCapability` configured (`notConfigured`), one the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit. The planner prices the split; the app's adapter performs it (see the limits).
 3. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not reserve the last `interactiveReserve` requests.
 4. The external API is for interactive work only (configurable), has its own daily cap, and is skipped if the user chose "Never"; otherwise it needs consent. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`), and a standing "Never" always wins over a one-time approval; either way it covers both the cost and sending that task's data to the third-party provider.
 5. Skip a tier that passes all of the above but is cooling down after a failure; only then ask for consent.
@@ -87,7 +87,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 **The cheapest tier that clears the bar wins.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
-**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in QuotaPlannerUI's `QuotaPlannerDashboard`, which the demo uses, it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting caps paid requests. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
+**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in QuotaPlannerUI's `QuotaPlannerDashboard`, which the demo uses, it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting caps paid requests, and a paid call is never charged less than it reserved (an adapter that reports fewer requests, or none, cannot refund its way past the cap). The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
 
 **The planner is a pure function.** No clock, no I/O: every decision in the tests is a table lookup with no mocks. State lives in the actor.
 
@@ -99,6 +99,33 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 - **What does it cost at runtime?** Planning is a pure function over three tiers with no I/O; the coordinator adds one actor hop per submission. The work you write is one backend adapter per tier and the eval scores per feature.
 - **How do I add it?** See [Use it](#use-it) below.
 
+## Use it
+
+```swift
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.36")
+```
+
+```swift
+import QuotaPlanner
+
+let coordinator = InferenceCoordinator(
+    configuration: .standard(quality: myEvalResults),
+    privateCloud: QuotaLedger(allowance: 5, interactiveReserve: 1,   // size to your largest interactive task's request count
+                              schedule: .dailyMidnight(in: .current), now: .now),
+    external: QuotaLedger(allowance: 20, interactiveReserve: 0,
+                          schedule: .dailyMidnight(in: .current), now: .now),
+    backends: [.onDevice: OnDeviceAdapter(), .privateCloud: PCCAdapter(), .externalAPI: ClaudeAdapter()])
+
+switch await coordinator.submit(task) {
+case .completed(let tier, let outcome): show(outcome.output, from: tier)
+case .needsConsent(let assignment):     askOnce(assignment)   // then submit(task, allowExternalOnce: true)
+case .deferred(let date):               scheduleBackgroundRetry(at: date)
+case .refused(let reason):              explain(reason)
+case .failed, .cancelled:               break
+}
+```
+
+Requires Xcode 16 or later (Swift 6 package tools), iOS 17 / macOS 14; tested with Xcode 27.3. MIT licensed.
 ## Honest limits
 
 **Apple and the provider**
@@ -114,7 +141,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 - **A shortfall caused only by in-flight work still waits for the reset.** If a task is short only because other tasks' reservations are open, background work is deferred to the reset and interactive work is refused until then, even if those reservations are released or settle lower seconds later. Re-submit when a running task finishes if that matters.
 - **The adapter does the splitting.** The planner decides how many map requests a task needs; the app's backend adapter splits the input, in slices of at most `TierPlanner.sliceTokens(for:on:instructionTokens:)`, and must make no more than `estimate.requests` metered calls. An adapter that splits differently can spend more than was reserved. If the real input needs more slices than `estimate.chunks`, throw instead of making extra calls, then re-submit with corrected token counts.
-- **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`), so an underestimate shows up as an overcharge after the call; the reservation check itself is never overrun. Headroom never goes negative, but an overcharge by background work can use up the interactive reserve.
+- **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`; on the external API, never less than the reservation), so an underestimate shows up as an overcharge after the call; the reservation check itself is never overrun. Headroom never goes negative, but an overcharge by background work can use up the interactive reserve.
 - **One reduce level only.** If the map outputs do not fit one reduce request, the task does not fit that tier.
 - **Failed and cancelled calls are released without charge.** If the provider charged for a failed or cancelled request, the ledger only learns it if the provider reports counts.
 - **Concurrent tasks can be counted twice until the reset.** A report that arrives while other metered tasks are in flight may already include their requests, and those tasks are charged again when they commit. The error is conservative (fewer admissions, never more), and it cannot happen with a provider that reports no counts, as Apple's does not.
@@ -136,36 +163,9 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **123 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.35.
+- **126 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.36.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 129 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 129 of 129 killed locally on the same commit. It does not record which test killed each mutant.
+- **Mutation check:** `scripts/mutation-test.py` applies 135 mutants to the QuotaPlanner module (QuotaPlannerUI has none; see Not unit-tested), one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 135 of 135 killed locally on the same commit. It does not record which test killed each mutant.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
-## Use it
-
-```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.35")
-```
-
-```swift
-import QuotaPlanner
-
-let coordinator = InferenceCoordinator(
-    configuration: .standard(quality: myEvalResults),
-    privateCloud: QuotaLedger(allowance: 5, interactiveReserve: 1,
-                              schedule: .dailyMidnight(in: .current), now: .now),
-    external: QuotaLedger(allowance: 20, interactiveReserve: 0,
-                          schedule: .dailyMidnight(in: .current), now: .now),
-    backends: [.onDevice: OnDeviceAdapter(), .privateCloud: PCCAdapter(), .externalAPI: ClaudeAdapter()])
-
-switch await coordinator.submit(task) {
-case .completed(let tier, let outcome): show(outcome.output, from: tier)
-case .needsConsent(let assignment):     askOnce(assignment)   // then submit(task, allowExternalOnce: true)
-case .deferred(let date):               scheduleBackgroundRetry(at: date)
-case .refused(let reason):              explain(reason)
-case .failed, .cancelled:               break
-}
-```
-
-Requires Xcode 16 or later (Swift 6 package tools), iOS 17 / macOS 14; tested with Xcode 27.3. MIT licensed.

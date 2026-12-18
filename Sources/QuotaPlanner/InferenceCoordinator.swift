@@ -275,7 +275,13 @@ public actor InferenceCoordinator {
                 // Suspension point above: other calls may have run and the period may have reset.
                 // Advance first, so a request that spans the reset is charged to the new day.
                 advanceLedgers(to: clock())
-                settle(assignment.tier, reservation, charging: outcome.meteredRequests)
+                // The app's own paid cap never charges a call less than it reserved: an adapter that
+                // under-reports (or reports 0 because the third party gives no count) must not refund
+                // paid calls and let more of them past the cap.
+                let charge = assignment.tier == .externalAPI
+                    ? max(outcome.meteredRequests, assignment.estimate.requests)
+                    : outcome.meteredRequests
+                settle(assignment.tier, reservation, charging: charge)
                 if let status = outcome.quotaStatus {
                     providerReported(status, for: assignment.tier)
                 }

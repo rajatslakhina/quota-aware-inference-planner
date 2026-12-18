@@ -307,6 +307,40 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(used, 1)
     }
 
+    func testObserveAfterTheResetIgnoresAReportForTheOldPeriod() async {
+        // observe is the first call after midnight: a restored report for yesterday must be
+        // ignored, not adopted into a ledger that has not advanced yet.
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, clock: clock)
+        let oldReset = Fixture.start.addingTimeInterval(Fixture.day)
+        clock.set(oldReset)
+        await coordinator.observe(QuotaStatus(used: 0, allowance: 9, resetDate: oldReset), for: .privateCloud)
+        let allowance = await coordinator.status().privateCloud.allowance
+        XCTAssertEqual(allowance, 5)
+    }
+
+    func testThePaidCapIsNeverChargedLessThanItReserved() async {
+        // An external adapter that reports 0 requests (the third party gives no count) must not
+        // refund the reservation, or paid calls would get past the app's cap.
+        let external = ScriptedBackend(fallback: .succeed(meteredRequests: 0, status: nil))
+        let coordinator = InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(allowance: 0, reserve: 0), external: Fixture.ledger(allowance: 20, reserve: 0),
+            backends: [.externalAPI: external], consent: .granted, clock: { Fixture.start })
+        _ = await coordinator.submit(longDocument)
+        let used = await coordinator.status().external.used
+        XCTAssertEqual(used, 1)
+    }
+
+    func testPrivateCloudChargesTheProvidersLowerCount() async {
+        // PCC's own count is the truth: a call reported as cheaper than its estimate is charged less.
+        let cloud = ScriptedBackend(fallback: .succeed(meteredRequests: 0, status: nil))
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 0)
+    }
+
     func testQuotaReportsAreAppliedPerTierAndIgnoredForTheDevice() async {
         let coordinator = makeCoordinator(allowance: 5, reserve: 0, externalCap: 20)
         let reset = Fixture.start.addingTimeInterval(Fixture.day)

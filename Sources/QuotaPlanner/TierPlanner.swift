@@ -208,7 +208,8 @@ public struct TierPlanner: Sendable {
             if let until = recovering { return .deferUntil(min(until, quota.resetDate)) }
             guard let needed = notes.quotaShortfall else { return .refuse(.noEligibleTier) }
             // After the reset this task class can have everything except the interactive reserve.
-            let ceiling = max(0, Saturating.subtract(quota.allowance, quota.interactiveReserve))
+            // QuotaSnapshot keeps interactiveReserve <= allowance, so this is never negative.
+            let ceiling = Saturating.subtract(quota.allowance, quota.interactiveReserve)
             return needed <= ceiling
                 ? .deferUntil(quota.resetDate)
                 : .refuse(.exceedsDailyAllowance(needed: needed, allowance: ceiling))
