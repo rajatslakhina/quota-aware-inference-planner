@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Mutation check: break the library one load-bearing change at a time and require the test suite
+to fail for every mutant. Run from the package root: python3 scripts/mutation-test.py
+
+Each mutant is applied to a scratch copy of the package, so the working tree is never modified.
+Each mutant must compile; a mutant that does not compile is reported as a setup error, not
+counted as killed. Exit status is non-zero if any mutant survives or fails to compile.
+
+A test run is stopped when it passes TEST_TIMEOUT seconds or its processes together use more than
+MUTATION_MEM_LIMIT_GB of memory (default 6), so a mutant that hangs or grows without bound cannot
+take the machine down. Stopping a run kills every process it started, not only its process group,
+because `swift test` starts xctest in a group of its own.
+"""
+import ctypes
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+SRC = "Sources/QuotaPlanner/"
+SCRATCH_PREFIX = "qp-mutation-"
+TEST_TIMEOUT = 120
+MEM_LIMIT_BYTES = int(float(os.environ.get("MUTATION_MEM_LIMIT_GB", "6")) * 1024 ** 3)
+
+# (file, exact original text, replacement, what the mutant breaks)
+MUTANTS = [
+    ("QuotaLedger.swift", "case .background: max(0, Saturating.subtract(headroom, interactiveReserve))",
+     "case .background: headroom", "background work may take the interactive reserve"),
+    ("QuotaLedger.swift", "max(0, Saturating.subtract(Saturating.subtract(allowance, used), reserved))",
+     "max(0, Saturating.subtract(allowance, used))", "headroom ignores in-flight reservations"),
+    ("QuotaLedger.swift", "        reservations[id] = amount\n", "",
+     "a successful reservation is not recorded"),
+    ("QuotaLedger.swift", "used = Saturating.add(used, max(0, actual))", "used = Saturating.add(used, 0)",
+     "commit charges nothing"),
+    ("QuotaLedger.swift", "            used = max(used, status.used)\n", "            used = status.used\n",
+     "a lagging same-period report moves the count backwards"),
+    ("QuotaLedger.swift", "        } else {\n            return\n        }\n        allowance = status.allowance",
+     "        }\n        allowance = status.allowance", "a stale report from an earlier period is applied"),
+    ("QuotaLedger.swift", "guard now >= resetDate else { return }", "guard now > resetDate else { return }",
+     "the reset is late by one tick at exactly the reset date"),
+    ("QuotaLedger.swift", "guard reservations[id] == nil else { return .refused(.duplicateID) }", "",
+     "a duplicate id overwrites an open reservation"),
+    ("QuotaLedger.swift", "self.interactiveReserve = min(max(0, interactiveReserve), allowance)",
+     "self.interactiveReserve = max(0, interactiveReserve)", "the reserve is not clamped to the allowance"),
+    ("Model.swift", "score >= threshold ? .passes", "score > threshold ? .passes",
+     "a score exactly at the threshold fails"),
+    ("Model.swift", "case (.appleOnly, .externalAPI): false", "case (.appleOnly, .externalAPI): true",
+     "Apple-only data may go to a third party"),
+    ("TierPlanner.swift", "if single <= context { return RequestEstimate(requests: 1, chunks: 1) }",
+     "if single < context { return RequestEstimate(requests: 1, chunks: 1) }", "an exact fit is not one request"),
+    ("TierPlanner.swift", "guard reduce <= context else { return nil }", "",
+     "a reduce step that cannot fit is accepted"),
+    ("TierPlanner.swift", "return RequestEstimate(requests: Saturating.add(chunks, 1), chunks: chunks)",
+     "return RequestEstimate(requests: chunks, chunks: chunks)", "the reduce request is not counted"),
+    ("TierPlanner.swift", "guard configuration.externalAllowedFor.contains(task.taskClass) else { return .skipped(.taskClassNotAllowed) }",
+     "", "background work may escalate to the paid tier"),
+    ("TierPlanner.swift", "let ceiling = max(0, Saturating.subtract(quota.allowance, quota.interactiveReserve))",
+     "let ceiling = quota.allowance", "background work is deferred even when it can never fit"),
+    ("TierPlanner.swift", "if task.needsReasoning, !capability.supportsReasoning { return .skipped(.reasoningUnsupported) }",
+     "", "reasoning work runs on a tier that cannot reason"),
+    ("TierPlanner.swift", "if let until = context.unavailableUntil[tier], until > context.now {",
+     "if let until = context.unavailableUntil[tier], until >= context.now {", "cool-down lasts one tick too long"),
+    ("TierPlanner.swift", "            case .granted: return .selected(assignment)\n",
+     "            case .granted: return .skipped(.consentDenied)\n", "granted consent is ignored"),
+    ("InferenceCoordinator.swift", "case .privateCloud: privateCloud.reserve(assignment.estimate.requests, for: taskClass, id: id)",
+     "case .privateCloud: .reserved", "Private Cloud Compute work starts without a reservation"),
+    ("InferenceCoordinator.swift", "case (.privateCloud, .some(let actual)): privateCloud.commit(id, actual: actual)",
+     "case (.privateCloud, .some): privateCloud.commit(id, actual: 1)", "the estimate is charged, not the provider's count"),
+    ("InferenceCoordinator.swift", "                if assignment.tier == .privateCloud, let status = outcome.quotaStatus {\n                    privateCloud.observe(status)\n                }\n",
+     "", "the provider's quota report is ignored"),
+    ("InferenceCoordinator.swift", "            } catch is CancellationError {\n                settle(assignment.tier, reservation, charging: nil)\n",
+     "            } catch is CancellationError {\n", "a cancelled task keeps its reservation"),
+    ("InferenceCoordinator.swift", "            privateCloud.markExhausted()\n", "",
+     "a provider's limit-reached does not mark the day spent"),
+    ("InferenceCoordinator.swift", "        unavailableUntil[tier] = now.addingTimeInterval(cooldown)\n", "",
+     "a failed tier is retried immediately"),
+    ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
+     "the audit log grows without bound"),
+    ("InferenceCoordinator.swift", "                if reason == .noEligibleTier, let lastError {",
+     "                if false, let lastError {", "a run of failures is reported as a policy refusal"),
+    ("QuotaLedger.swift", "            if Saturating.add(after.used, after.reserved) > after.allowance {",
+     "            if false {", "the invariant check misses overpromising"),
+    ("QuotaLedger.swift", "            if taskClass == .background, after.headroom < after.interactiveReserve {",
+     "            if false {", "the invariant check misses an invaded reserve"),
+    ("QuotaLedger.swift", "        } else if amount > 0, amount <= before.available(for: taskClass) {",
+     "        } else if false {", "the invariant check misses spurious refusals"),
+]
+
+
+BUILD_TIMEOUT = 900
+
+
+def builds(root: str) -> bool:
+    try:
+        result = subprocess.run(["swift", "build", "--build-tests"], cwd=root, capture_output=True, text=True,
+                                timeout=BUILD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print(f"     build exceeded {BUILD_TIMEOUT} s")
+        return False
+    return result.returncode == 0
+
+
+def process_table():
+    """(pid, ppid, command line) for every live process; zombies are skipped, as they hold no
+    memory and a kill would always "succeed" on them."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,stat=,command="], capture_output=True, text=True).stdout
+    rows = []
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit() and not parts[2].startswith("Z"):
+            rows.append((int(parts[0]), int(parts[1]), parts[3] if len(parts) > 3 else ""))
+    return rows
+
+
+def run_processes(root: str, pid=None) -> set:
+    """Processes started for one run: descendants of pid, plus anything whose command line names the
+    scratch copy (xctest runs the bundle by path and outlives swift-test if swift-test dies first)."""
+    rows = process_table()
+    found = {p for p, _, command in rows if root in command and p != os.getpid()}
+    if pid is not None:
+        if any(p == pid for p, _, _ in rows):
+            found.add(pid)
+        children = {}
+        for p, parent, _ in rows:
+            children.setdefault(parent, []).append(p)
+        stack = [pid]
+        while stack:
+            for child in children.get(stack.pop(), []):
+                if child not in found:
+                    found.add(child)
+                    stack.append(child)
+    return found
+
+
+_libproc = ctypes.CDLL("/usr/lib/libproc.dylib") if sys.platform == "darwin" else None
+
+
+def footprint(pid: int) -> int:
+    """Bytes of memory a process holds, counting compressed and swapped pages (resident size does
+    not: the 85 GB runaway showed a few hundred MB resident)."""
+    if _libproc is not None:
+        info = (ctypes.c_uint64 * 32)()
+        if _libproc.proc_pid_rusage(pid, 0, ctypes.byref(info)) == 0:
+            return info[9]  # rusage_info_v0.ri_phys_footprint (after the 16-byte uuid and 7 fields)
+        return 0
+    total = 0
+    try:
+        with open(f"/proc/{pid}/status") as handle:
+            for line in handle:
+                if line.startswith(("VmRSS:", "VmSwap:")):
+                    total += int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return total
+
+
+def kill_run(root: str, pid=None) -> None:
+    """SIGKILL every process of a run until none is left."""
+    for _ in range(20):
+        victims = run_processes(root, pid)
+        if pid is not None:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        alive = False
+        for victim in victims:
+            try:
+                os.kill(victim, signal.SIGKILL)
+                alive = True
+            except OSError:
+                pass
+        if not alive:
+            return
+        time.sleep(0.2)
+
+
+def reap_abandoned_runs() -> None:
+    """Kill test processes left by an earlier run of this script that died without cleaning up."""
+    marker = os.path.join(tempfile.gettempdir(), SCRATCH_PREFIX)
+    for pid, _, command in process_table():
+        if pid == os.getpid():
+            continue
+        for real in (marker, os.path.realpath(tempfile.gettempdir()) + "/" + SCRATCH_PREFIX):
+            at = command.find(real)
+            if at < 0:
+                continue
+            owner = command[at + len(real):].split("-", 1)[0]
+            if owner.isdigit() and not pid_alive(int(owner)):
+                print(f"killing pid {pid} left over from an earlier run (owner {owner} is gone)")
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            break
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def run_tests(root: str) -> str:
+    """"passed", "failed", "timeout" or "memory". A suite that hangs past the timeout, or grows past
+    the memory limit, counts as failing: a mutant can make a test hang or let
+    memory grow without bound."""
+    process = subprocess.Popen(["swift", "test", "--skip-build"], cwd=root, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + TEST_TIMEOUT
+    try:
+        while True:
+            try:
+                code = process.wait(timeout=0.5)
+                kill_run(root)  # a passing swift-test can still leave an xctest behind
+                return "passed" if code == 0 else "failed"
+            except subprocess.TimeoutExpired:
+                pass
+            used = sum(footprint(p) for p in run_processes(root, process.pid))
+            if used > MEM_LIMIT_BYTES:
+                print(f"     test run stopped at {used / 1024 ** 3:.1f} GB (limit {MEM_LIMIT_BYTES / 1024 ** 3:.1f} GB)")
+                return "memory"
+            if time.monotonic() > deadline:
+                return "timeout"
+    finally:
+        # Only signal by pid while swift-test is still ours: once reaped, its pid may be reused.
+        kill_run(root, process.pid if process.returncode is None else None)
+        process.wait()
+
+
+def _exit_on_signal(signum, _frame):
+    raise SystemExit(128 + signum)  # unwinds through run_tests and main, which kill the test run
+
+
+def main() -> int:
+    here = os.getcwd()
+    head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not head:
+        print("run this from a git checkout with at least one commit, so the result names the commit it tested")
+        return 2
+    dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+    if dirty:
+        print("the working tree has uncommitted changes; commit first so the result describes the commit it names")
+        return 2
+    version = subprocess.run(["swift", "--version"], capture_output=True, text=True).stdout.strip().splitlines()
+    print(f"commit: {head}")
+    print(f"toolchain: {version[0] if version else 'unknown'}")
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, _exit_on_signal)
+    reap_abandoned_runs()
+    survivors = []
+    with tempfile.TemporaryDirectory(prefix=f"{SCRATCH_PREFIX}{os.getpid()}-") as scratch:
+        root = os.path.join(scratch, "pkg")
+        try:
+            return mutate(here, root, survivors)
+        finally:
+            kill_run(root)
+
+
+def mutate(here: str, root: str, survivors: list) -> int:
+    shutil.copytree(here, root, ignore=shutil.ignore_patterns(".build", ".git", ".swiftpm"))
+    if not builds(root):
+        print("baseline does not build; fix it before mutating")
+        return 2
+    baseline = run_tests(root)
+    if baseline != "passed":
+        print(f"baseline tests did not pass ({baseline}); fix them before mutating")
+        return 2
+    for index, (name, original, replacement, meaning) in enumerate(MUTANTS, start=1):
+        path = os.path.join(root, SRC, name)
+        with open(path) as handle:
+            source = handle.read()
+        if source.count(original) != 1:
+            print(f"[{index:02d}] SETUP ERROR: pattern not found exactly once in {name}: {meaning}")
+            survivors.append(meaning)
+            continue
+        with open(path, "w") as handle:
+            handle.write(source.replace(original, replacement))
+        if not builds(root):
+            # A mutant that does not compile proves nothing about the tests.
+            with open(path, "w") as handle:
+                handle.write(source)
+            print(f"[{index:02d}] SETUP ERROR: mutant does not compile: {meaning}")
+            survivors.append(meaning)
+            continue
+        outcome = run_tests(root)
+        killed = outcome != "passed"
+        with open(path, "w") as handle:
+            handle.write(source)
+        reason = "" if outcome in ("passed", "failed") else f" ({outcome})"
+        print(f"[{index:02d}] {'killed  ' if killed else 'SURVIVED'} {meaning}{reason}")
+        if not killed:
+            survivors.append(meaning)
+    print(f"\n{len(MUTANTS) - len(survivors)} of {len(MUTANTS)} mutants killed")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

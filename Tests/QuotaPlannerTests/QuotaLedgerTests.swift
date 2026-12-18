@@ -1,0 +1,165 @@
+import XCTest
+@testable import QuotaPlanner
+
+final class QuotaLedgerTests: XCTestCase {
+    private let id1 = ReservationID(1)
+    private let id2 = ReservationID(2)
+
+    func testReserveIsAllOrNothing() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        XCTAssertEqual(ledger.reserve(6, for: .interactive, id: id1), .refused(.insufficient(available: 5)))
+        XCTAssertEqual(ledger.snapshot.reserved, 0, "a refused reservation must not take part of the amount")
+        XCTAssertEqual(ledger.reserve(5, for: .interactive, id: id1), .reserved)
+        XCTAssertEqual(ledger.snapshot.headroom, 0)
+    }
+
+    func testBackgroundWorkCannotTakeTheInteractiveReserve() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 2)
+        XCTAssertEqual(ledger.reserve(4, for: .background, id: id1), .refused(.interactiveReserve(available: 3)))
+        XCTAssertEqual(ledger.reserve(3, for: .background, id: id1), .reserved)
+        XCTAssertEqual(ledger.reserve(1, for: .background, id: id2), .refused(.interactiveReserve(available: 0)))
+        XCTAssertEqual(ledger.reserve(2, for: .interactive, id: id2), .reserved,
+                       "interactive work may use the reserve")
+    }
+
+    func testRefusesNonPositiveAmountsAndDuplicateIDs() {
+        var ledger = Fixture.ledger()
+        XCTAssertEqual(ledger.reserve(0, for: .interactive, id: id1), .refused(.nonPositiveAmount))
+        XCTAssertEqual(ledger.reserve(-1, for: .interactive, id: id1), .refused(.nonPositiveAmount))
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .reserved)
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .refused(.duplicateID))
+        XCTAssertEqual(ledger.snapshot.reserved, 1)
+    }
+
+    func testCommitChargesWhatTheProviderReportedNotTheEstimate() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(1, for: .interactive, id: id1)
+        XCTAssertTrue(ledger.commit(id1, actual: 3))
+        XCTAssertEqual(ledger.used, 3)
+        XCTAssertEqual(ledger.snapshot.reserved, 0)
+    }
+
+    func testSecondCommitOfTheSameReservationChargesNothing() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(2, for: .interactive, id: id1)
+        XCTAssertTrue(ledger.commit(id1, actual: 2))
+        XCTAssertFalse(ledger.commit(id1, actual: 2))
+        XCTAssertFalse(ledger.release(id1))
+        XCTAssertEqual(ledger.used, 2)
+    }
+
+    func testReleaseReturnsTheReservationWithoutCharging() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(4, for: .interactive, id: id1)
+        XCTAssertTrue(ledger.release(id1))
+        XCTAssertEqual(ledger.used, 0)
+        XCTAssertEqual(ledger.snapshot.headroom, 5)
+    }
+
+    func testOverchargeLeavesZeroHeadroomNotNegative() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 1)
+        _ = ledger.reserve(1, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 9)
+        XCTAssertEqual(ledger.snapshot.headroom, 0)
+        XCTAssertEqual(ledger.snapshot.available(for: .background), 0)
+        XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id2), .refused(.insufficient(available: 0)))
+    }
+
+    func testSamePeriodReportNeverMovesTheCountBackwards() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(3, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 3)
+        ledger.observe(QuotaStatus(used: 1, allowance: 5, resetDate: ledger.resetDate))
+        XCTAssertEqual(ledger.used, 3, "a lagging report must not refund requests")
+        ledger.observe(QuotaStatus(used: 4, allowance: 5, resetDate: ledger.resetDate))
+        XCTAssertEqual(ledger.used, 4, "another process spent quota: adopt the higher count")
+    }
+
+    func testReportForALaterPeriodIsAdoptedWholesale() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(5, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 5)
+        let next = ledger.resetDate.addingTimeInterval(Fixture.day)
+        ledger.observe(QuotaStatus(used: 1, allowance: 10, resetDate: next))
+        XCTAssertEqual(ledger.used, 1)
+        XCTAssertEqual(ledger.allowance, 10)
+        XCTAssertEqual(ledger.resetDate, next)
+    }
+
+    func testReportForAnEarlierPeriodIsIgnored() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(2, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 2)
+        let stale = ledger.resetDate.addingTimeInterval(-Fixture.day)
+        ledger.observe(QuotaStatus(used: 5, allowance: 1, resetDate: stale))
+        XCTAssertEqual(ledger.used, 2)
+        XCTAssertEqual(ledger.allowance, 5)
+    }
+
+    func testAdvanceResetsExactlyAtTheResetDateAndNotBefore() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(2, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 2)
+        let reset = ledger.resetDate
+        ledger.advance(to: reset.addingTimeInterval(-1))
+        XCTAssertEqual(ledger.used, 2)
+        ledger.advance(to: reset)
+        XCTAssertEqual(ledger.used, 0)
+        XCTAssertEqual(ledger.resetDate, reset.addingTimeInterval(Fixture.day))
+    }
+
+    func testClockMovingBackwardsDoesNotUndoAReset() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        let reset = ledger.resetDate
+        ledger.advance(to: reset)
+        _ = ledger.reserve(3, for: .interactive, id: id1)
+        ledger.commit(id1, actual: 3)
+        ledger.advance(to: reset.addingTimeInterval(-3_600))
+        XCTAssertEqual(ledger.used, 3)
+        XCTAssertEqual(ledger.resetDate, reset.addingTimeInterval(Fixture.day))
+    }
+
+    func testReservationOpenAtResetIsChargedToTheNewPeriod() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        _ = ledger.reserve(2, for: .interactive, id: id1)
+        ledger.advance(to: ledger.resetDate)
+        XCTAssertEqual(ledger.snapshot.reserved, 2)
+        ledger.commit(id1, actual: 2)
+        XCTAssertEqual(ledger.used, 2)
+    }
+
+    func testInteractiveReserveIsClampedToTheAllowance() {
+        let ledger = Fixture.ledger(allowance: 3, reserve: 10)
+        XCTAssertEqual(ledger.interactiveReserve, 3)
+        XCTAssertEqual(ledger.snapshot.available(for: .background), 0)
+        XCTAssertEqual(ledger.snapshot.available(for: .interactive), 3)
+    }
+
+    func testMarkExhaustedSpendsTheRestOfThePeriod() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 0)
+        ledger.markExhausted()
+        XCTAssertEqual(ledger.snapshot.headroom, 0)
+        XCTAssertEqual(ledger.used, 5)
+    }
+
+    func testDailyMidnightScheduleUsesTheGivenTimeZone() throws {
+        let kolkata = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let schedule = ResetSchedule.dailyMidnight(in: kolkata)
+        // 2027-01-04 18:29:59 UTC is 23:59:59 in Kolkata; midnight there is 18:30:00 UTC.
+        let justBefore = Date(timeIntervalSince1970: 1_799_087_399)
+        XCTAssertEqual(schedule.nextReset(after: justBefore), Date(timeIntervalSince1970: 1_799_087_400))
+    }
+
+    func testScheduleThatAnswersInThePastFallsBackToOneDay() {
+        let broken = ResetSchedule { $0.addingTimeInterval(-10) }
+        XCTAssertEqual(broken.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(Fixture.day))
+    }
+
+    func testEveryScheduleIsAlignedToItsOrigin() {
+        let schedule = ResetSchedule.every(100, from: Fixture.start)
+        XCTAssertEqual(schedule.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(100))
+        XCTAssertEqual(schedule.nextReset(after: Fixture.start.addingTimeInterval(150)), Fixture.start.addingTimeInterval(200))
+        XCTAssertEqual(ResetSchedule.every(.nan, from: Fixture.start).nextReset(after: Fixture.start),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+    }
+}

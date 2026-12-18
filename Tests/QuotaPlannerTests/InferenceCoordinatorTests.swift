@@ -1,0 +1,166 @@
+import XCTest
+@testable import QuotaPlanner
+
+final class InferenceCoordinatorTests: XCTestCase {
+    private func makeCoordinator(
+        allowance: Int = 5, reserve: Int = 1, externalCap: Int = 20,
+        onDevice: ScriptedBackend = ScriptedBackend(), privateCloud: ScriptedBackend = ScriptedBackend(),
+        external: ScriptedBackend = ScriptedBackend(), clock: TestClock = TestClock(Fixture.start),
+        recordCapacity: Int = 50, cooldown: TimeInterval = 30
+    ) -> InferenceCoordinator {
+        InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(allowance: allowance, reserve: reserve),
+            external: Fixture.ledger(allowance: externalCap, reserve: 0),
+            backends: [.onDevice: onDevice, .privateCloud: privateCloud, .externalAPI: external],
+            cooldown: cooldown, recordCapacity: recordCapacity, clock: { clock.now })
+    }
+
+    private let longDocument = Fixture.task("doc", Fixture.longDocument, input: 9_000)
+
+    /// Twenty interactive submissions arrive together; each needs one cloud request and the
+    /// backend holds every call open, so all twenty are planned before any finishes. Only the
+    /// five that reserved first may run on Private Cloud Compute.
+    func testConcurrentSubmissionsNeverSpendMoreThanTheAllowance() async {
+        let cloud = ScriptedBackend(delay: .milliseconds(200))
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
+        let results = await withTaskGroup(of: SubmissionResult.self) { group in
+            for index in 0..<20 {
+                group.addTask { await coordinator.submit(Fixture.task("t\(index)", Fixture.longDocument, input: 9_000)) }
+            }
+            var all: [SubmissionResult] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        let onCloud = results.filter { if case .completed(.privateCloud, _) = $0 { true } else { false } }.count
+        let askedConsent = results.filter { if case .needsConsent = $0 { true } else { false } }.count
+        XCTAssertEqual(onCloud, 5)
+        XCTAssertEqual(askedConsent, 15)
+        let maximumInFlight = await cloud.maximumInFlight
+        XCTAssertEqual(maximumInFlight, 5, "the five admitted calls overlapped, so this was a real race")
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.used, 5)
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+    }
+
+    func testLedgerChargesTheProvidersCountNotTheEstimate() async {
+        let cloud = ScriptedBackend(steps: [.succeed(meteredRequests: 3, status: nil)])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let result = await coordinator.submit(longDocument)
+        guard case .completed(.privateCloud, let outcome) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(outcome.meteredRequests, 3)
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 3)
+    }
+
+    func testProviderQuotaReportReconcilesTheLedger() async {
+        let reset = Fixture.start.addingTimeInterval(Fixture.day)
+        let cloud = ScriptedBackend(steps: [.succeed(meteredRequests: 1, status: QuotaStatus(used: 4, allowance: 5, resetDate: reset))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 4, "another process on the device had spent three; the provider's count wins")
+    }
+
+    func testProviderSayingLimitReachedFallsBackOnceAndMarksTheDaySpent() async {
+        let cloud = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let result = await coordinator.submit(longDocument)
+        XCTAssertEqual(result, .needsConsent(TierAssignment(tier: .externalAPI, estimate: RequestEstimate(requests: 1, chunks: 1))))
+        let calls = await cloud.calls
+        XCTAssertEqual(calls, 1, "a spent tier is not retried")
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.headroom, 0)
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+        guard status.records.count == 2 else { return XCTFail("expected 2 records, got \(status.records.count)") }
+        XCTAssertEqual(status.records[0].outcome, .fellBack(from: .privateCloud, reason: "provider reported quota limit reached"))
+        XCTAssertEqual(status.records[1].outcome, .askedConsent(tier: .externalAPI))
+    }
+
+    func testFailedTierCoolsDownAndTheNextTierRuns() async {
+        let device = ScriptedBackend(steps: [.fail(TestFailure(description: "model assets missing"))])
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(onDevice: device, clock: clock, cooldown: 30)
+        let rewrite = Fixture.task("r", Fixture.rewrite, input: 300)
+        let first = await coordinator.submit(rewrite)
+        guard case .completed(.privateCloud, _) = first else { return XCTFail("\(first)") }
+
+        let second = await coordinator.submit(rewrite)
+        guard case .completed(.privateCloud, _) = second else { return XCTFail("still cooling down: \(second)") }
+
+        clock.advance(by: 30)
+        let third = await coordinator.submit(rewrite)
+        guard case .completed(.onDevice, _) = third else { return XCTFail("cool-down should have ended: \(third)") }
+    }
+
+    func testCancellationReleasesTheReservation() async {
+        let cloud = ScriptedBackend(fallback: .hangUntilCancelled)
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let document = longDocument
+        let task = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        let reservedWhileRunning = await coordinator.status().privateCloud.reserved
+        XCTAssertEqual(reservedWhileRunning, 1)
+        task.cancel()
+        let result = await task.value
+        XCTAssertEqual(result, .cancelled)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+        XCTAssertEqual(status.privateCloud.used, 0)
+    }
+
+    func testSubmissionEndsWhenEveryTierKeepsFailing() async {
+        let failing = ScriptedBackend(fallback: .fail(TestFailure(description: "down")))
+        let coordinator = makeCoordinator(onDevice: failing, privateCloud: failing, external: failing)
+        await coordinator.setConsent(.granted)
+        let result = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        let calls = await failing.calls
+        XCTAssertEqual(calls, 3, "one attempt per tier, then every tier is cooling down")
+        XCTAssertEqual(result, .failed(lastError: "down"))
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+        XCTAssertEqual(status.external.reserved, 0)
+    }
+
+    func testDeferredBackgroundWorkRunsAfterTheReset() async {
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(allowance: 2, reserve: 1, clock: clock)
+        let digest = Fixture.task("d", Fixture.digest, .background, input: 9_000)
+        let first = await coordinator.submit(digest)
+        guard case .completed(.privateCloud, _) = first else { return XCTFail("\(first)") }
+        let second = await coordinator.submit(digest)
+        XCTAssertEqual(second, .deferred(until: Fixture.start.addingTimeInterval(Fixture.day)))
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        let third = await coordinator.submit(digest)
+        guard case .completed(.privateCloud, _) = third else { return XCTFail("\(third)") }
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 1, "the new period starts from zero")
+    }
+
+    func testPreviewReservesNothing() async {
+        let coordinator = makeCoordinator()
+        let plan = await coordinator.preview(longDocument)
+        XCTAssertEqual(plan.decision, .run(TierAssignment(tier: .privateCloud, estimate: RequestEstimate(requests: 1, chunks: 1))))
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.reserved, 0)
+        XCTAssertEqual(status.records, [])
+    }
+
+    func testMissingBackendFallsBackToTheNextTier() async {
+        let coordinator = InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(), external: Fixture.ledger(allowance: 20, reserve: 0),
+            backends: [.privateCloud: ScriptedBackend()], clock: { Fixture.start })
+        let result = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("\(result)") }
+    }
+
+    func testAuditLogKeepsOnlyTheNewestRecords() async {
+        let coordinator = makeCoordinator(recordCapacity: 3)
+        for index in 0..<5 {
+            _ = await coordinator.submit(Fixture.task("r\(index)", Fixture.rewrite, input: 300))
+        }
+        let records = await coordinator.status().records
+        XCTAssertEqual(records.map(\.taskID), ["r2", "r3", "r4"])
+    }
+}

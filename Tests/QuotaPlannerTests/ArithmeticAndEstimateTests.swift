@@ -1,0 +1,85 @@
+import XCTest
+@testable import QuotaPlanner
+
+final class SaturatingTests: XCTestCase {
+    func testAddClampsAtBothEnds() {
+        XCTAssertEqual(Saturating.add(Int.max, 1), Int.max)
+        XCTAssertEqual(Saturating.add(Int.min, -1), Int.min)
+        XCTAssertEqual(Saturating.add(2, 3), 5)
+    }
+
+    func testSubtractClampsAtBothEnds() {
+        XCTAssertEqual(Saturating.subtract(Int.min, 1), Int.min)
+        XCTAssertEqual(Saturating.subtract(Int.max, -1), Int.max)
+        XCTAssertEqual(Saturating.subtract(2, 5), -3)
+    }
+
+    func testMultiplyClampsWithTheSignOfTheTrueProduct() {
+        XCTAssertEqual(Saturating.multiply(Int.max, 2), Int.max)
+        XCTAssertEqual(Saturating.multiply(Int.min, 2), Int.min)
+        XCTAssertEqual(Saturating.multiply(Int.min, -1), Int.max)
+        XCTAssertEqual(Saturating.multiply(-3, 4), -12)
+    }
+
+    func testCeilDivideRoundsUpAndRefusesNonPositiveDenominators() {
+        XCTAssertEqual(Saturating.ceilDivide(10, by: 5), 2)
+        XCTAssertEqual(Saturating.ceilDivide(11, by: 5), 3)
+        XCTAssertEqual(Saturating.ceilDivide(0, by: 5), 0)
+        XCTAssertEqual(Saturating.ceilDivide(-7, by: 5), 0)
+        XCTAssertEqual(Saturating.ceilDivide(Int.max, by: 1), Int.max)
+        XCTAssertEqual(Saturating.ceilDivide(Int.max, by: 2), Int.max / 2 + 1)
+        XCTAssertNil(Saturating.ceilDivide(5, by: 0))
+        XCTAssertNil(Saturating.ceilDivide(5, by: -1))
+    }
+}
+
+final class RequestEstimateTests: XCTestCase {
+    private let cloud = TierCapability(contextTokens: 32_768, supportsReasoning: true, supportsChunking: true)
+    private let device = TierCapability(contextTokens: 4_096, supportsReasoning: false, supportsChunking: false)
+
+    func testTaskThatExactlyFillsTheContextIsOneRequest() {
+        // 3_584 input + 0 output + 512 instructions = 4_096 exactly.
+        let task = Fixture.task("t", Fixture.rewrite, input: 3_584, output: 0)
+        XCTAssertEqual(TierPlanner.estimate(task, on: device, instructionTokens: 512),
+                       RequestEstimate(requests: 1, chunks: 1))
+    }
+
+    func testOneTokenOverTheContextDoesNotFitATierThatCannotChunk() {
+        let task = Fixture.task("t", Fixture.rewrite, input: 3_585, output: 0)
+        XCTAssertNil(TierPlanner.estimate(task, on: device, instructionTokens: 512))
+    }
+
+    func testLongInputIsChunkedIntoMapRequestsPlusOneReduce() {
+        // Slice = 32_768 - 1_000 - 512 = 31_256 tokens; 70_000 tokens need 3 slices.
+        let task = Fixture.task("t", Fixture.longDocument, input: 70_000, output: 1_000)
+        XCTAssertEqual(TierPlanner.estimate(task, on: cloud, instructionTokens: 512),
+                       RequestEstimate(requests: 4, chunks: 3))
+    }
+
+    func testTaskWhoseReduceStepCannotFitIsRejected() {
+        // Output 16_000 leaves a slice of 16_256; 40_000 tokens need 3 maps whose 48_000 tokens of
+        // output cannot fit one reduce request.
+        let task = Fixture.task("t", Fixture.longDocument, input: 40_000, output: 16_000)
+        XCTAssertNil(TierPlanner.estimate(task, on: cloud, instructionTokens: 512))
+    }
+
+    func testOutputLargerThanTheContextIsRejectedInsteadOfDividingByZero() {
+        let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 32_256)
+        XCTAssertNil(TierPlanner.estimate(task, on: cloud, instructionTokens: 512))
+    }
+
+    func testExtremeTokenCountsSaturateInsteadOfTrapping() {
+        let task = Fixture.task("t", Fixture.longDocument, input: Int.max, output: 0)
+        let estimate = TierPlanner.estimate(task, on: cloud, instructionTokens: Int.max)
+        XCTAssertNil(estimate, "instructions alone exceed the context")
+        let noOverhead = TierPlanner.estimate(task, on: cloud, instructionTokens: 0)
+        XCTAssertEqual(noOverhead?.requests, Saturating.add(Int.max / 32_768 + 1, 1))
+    }
+
+    func testNegativeTokenCountsAreClampedAtInit() {
+        let task = InferenceTask(id: "t", feature: Fixture.rewrite, taskClass: .interactive,
+                                 inputTokens: -10, outputTokens: -10)
+        XCTAssertEqual(task.inputTokens, 0)
+        XCTAssertEqual(task.outputTokens, 0)
+    }
+}

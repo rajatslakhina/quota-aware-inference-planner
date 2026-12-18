@@ -1,0 +1,71 @@
+import Foundation
+import QuotaPlanner
+
+/// Plain-English text for the planner's decisions, so the UI never shows an enum case name.
+public extension SkipReason {
+    var explanation: String {
+        switch self {
+        case .notConfigured: "Not configured in this app."
+        case .dataPolicy: "This feature's data may not go there."
+        case .unavailable(let until): "Cooling down after a failure until \(until.shortTime)."
+        case .reasoningUnsupported: "Needs reasoning, which this tier does not do."
+        case .qualityBelowThreshold(let score, let threshold):
+            "Eval score \(score.formatted(.number.precision(.fractionLength(2)))) is below the \(threshold.formatted(.number.precision(.fractionLength(2)))) bar."
+        case .unevaluated: "No eval score for this feature here, so it is not trusted."
+        case .contextTooLarge(let needed, let limit): "Needs \(needed.formatted()) tokens; holds \(limit.formatted())."
+        case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud requests; \(available) left today."
+        case .interactiveReserve(let needed, let available):
+            "Needs \(needed); background work may use \(available). The rest is kept for what you ask next."
+        case .taskClassNotAllowed: "This kind of task may not use the paid tier."
+        case .consentDenied: "You turned paid escalation off."
+        case .consentNotAsked: "Would work, but needs your OK first."
+        case .dailyCapReached(let needed, let available): "Needs \(needed) paid requests; the app's cap leaves \(available)."
+        }
+    }
+}
+
+public extension RefusalReason {
+    var explanation: String {
+        switch self {
+        case .quotaExhausted(let resetDate): "Today's cloud requests are used up. More at \(resetDate.shortTime)."
+        case .exceedsDailyAllowance(let needed, let allowance):
+            "Needs \(needed) cloud requests; at most \(allowance) are ever available in a day."
+        case .noEligibleTier: "No tier can run this task."
+        }
+    }
+}
+
+public extension DecisionRecord.Outcome {
+    var explanation: String {
+        switch self {
+        case .completed(let tier, let requests):
+            requests == 0 ? "Ran on \(tier) (free)." : "Ran on \(tier), charged \(requests) request\(requests == 1 ? "" : "s")."
+        case .fellBack(let tier, let reason): "\(tier) failed (\(reason)); planning again."
+        case .askedConsent(let tier): "Asked for your OK to use \(tier)."
+        case .deferred(let until): "Deferred to \(until.shortTime), after the reset."
+        case .refused(let reason): reason.explanation
+        case .cancelled: "Cancelled."
+        case .failed(let lastError): "Failed: \(lastError)"
+        }
+    }
+}
+
+public extension SubmissionResult {
+    var explanation: String {
+        switch self {
+        case .completed(let tier, let outcome):
+            outcome.meteredRequests == 0
+                ? "Done on \(tier)."
+                : "Done on \(tier) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
+        case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier)."
+        case .deferred(let until): "Waiting for the \(until.shortTime) reset."
+        case .refused(let reason): reason.explanation
+        case .cancelled: "Cancelled."
+        case .failed(let lastError): "Failed: \(lastError)"
+        }
+    }
+}
+
+extension Date {
+    var shortTime: String { formatted(date: .omitted, time: .shortened) }
+}

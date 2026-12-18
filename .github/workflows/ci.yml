@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  macos:
+    name: Build and test (macOS, warnings are errors)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+      - name: Build
+        run: swift build -Xswiftc -warnings-as-errors
+      - name: Test
+        run: swift test -Xswiftc -warnings-as-errors
+
+  mutation:
+    name: Mutation check (every mutant must fail the tests)
+    # Jobs run one after another: macOS runners are scarce, and three concurrent macOS jobs per
+    # push were regularly not acquired at all.
+    needs: ios
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run mutants
+        run: python3 -u scripts/mutation-test.py
+
+  ios:
+    name: Build both modules for iOS Simulator
+    needs: macos
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: xcodebuild build -scheme QuotaPlanner-Package -destination 'generic/platform=iOS Simulator' SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
