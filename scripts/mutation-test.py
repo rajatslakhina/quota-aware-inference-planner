@@ -387,7 +387,6 @@ def main() -> int:
         signal.signal(signum, _exit_on_signal)
     reap_abandoned_runs()
     survivors = []
-    resource_kills = []
     with tempfile.TemporaryDirectory(prefix=f"{SCRATCH_PREFIX}{os.getpid()}-") as scratch:
         root = os.path.join(scratch, "pkg")
         try:
@@ -397,6 +396,7 @@ def main() -> int:
 
 
 def mutate(here: str, root: str, survivors: list) -> int:
+    resource_kills = []
     shutil.copytree(here, root, ignore=shutil.ignore_patterns(".build", ".git", ".swiftpm"))
     if not builds(root):
         print("baseline does not build; fix it before mutating")
