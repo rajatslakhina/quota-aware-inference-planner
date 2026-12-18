@@ -190,7 +190,7 @@ public struct QuotaPlannerDashboard: View {
                         .foregroundStyle(record.id == latest.id ? .primary : .secondary)
                 }
                 PlanTraceView(evaluations: latest.evaluations)
-                if case .askedConsent = latest.outcome,
+                if case .askedConsent = latest.outcome, model.consentSelection == .notAsked,
                    let task = tasks.first(where: { $0.id == latest.taskID }),
                    !model.running.contains(task.id) {
                     Button("Allow once: send to the external API") {

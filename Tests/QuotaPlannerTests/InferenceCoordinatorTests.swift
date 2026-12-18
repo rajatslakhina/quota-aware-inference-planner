@@ -172,6 +172,56 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testStandingNeverWinsOverAOneTimeApproval() async {
+        let external = ScriptedBackend()
+        let coordinator = InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(allowance: 0, reserve: 0), external: Fixture.ledger(allowance: 20, reserve: 0),
+            backends: [.externalAPI: external], consent: .denied, clock: { Fixture.start })
+        let result = await coordinator.submit(longDocument, allowExternalOnce: true)
+        XCTAssertEqual(result, .refused(.exceedsDailyAllowance(needed: 1, allowance: 0)))
+        let calls = await external.calls
+        XCTAssertEqual(calls, 0, "no data may go to the third party after the user chose Never")
+    }
+
+    func testQuotaRefusalAfterAFailureIsReportedAsAQuotaRefusal() async {
+        // Apple-only data, PCC refuses for quota: no other tier may take it, so the user is told
+        // the quota is spent until the reset, not that the task "failed".
+        let cloud = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let task = Fixture.task("a", Fixture.longDocument, input: 9_000, policy: .appleOnly)
+        let result = await coordinator.submit(task)
+        XCTAssertEqual(result, .refused(.quotaInsufficient(needed: 1, available: 0,
+                                                           resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+    }
+
+    func testExpiredCoolDownsDisappearFromTheStatus() async {
+        let device = ScriptedBackend(steps: [.fail(TestFailure(description: "x"))])
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(onDevice: device, clock: clock, cooldown: 30)
+        _ = await coordinator.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        let cooling = await coordinator.status().unavailableUntil
+        XCTAssertEqual(cooling, [.onDevice: Fixture.start.addingTimeInterval(30)])
+        clock.advance(by: 30)
+        let after = await coordinator.status().unavailableUntil
+        XCTAssertEqual(after, [:])
+    }
+
+    func testCoolDownAndRecordCapacityAreClamped() async {
+        let device = ScriptedBackend(steps: [.fail(TestFailure(description: "x"))])
+        let zero = makeCoordinator(onDevice: device, recordCapacity: 0, cooldown: 0)
+        _ = await zero.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        let status = await zero.status()
+        XCTAssertEqual(status.unavailableUntil[.onDevice], Fixture.start.addingTimeInterval(1), "cool-down is at least one second")
+        XCTAssertEqual(status.records.count, 1, "the audit log keeps at least one record")
+
+        let failing = ScriptedBackend(steps: [.fail(TestFailure(description: "x"))])
+        let infinite = makeCoordinator(onDevice: failing, cooldown: .infinity)
+        _ = await infinite.submit(Fixture.task("r", Fixture.rewrite, input: 300))
+        let cooling = await infinite.status().unavailableUntil[.onDevice]
+        XCTAssertEqual(cooling, Fixture.start.addingTimeInterval(60), "a non-finite cool-down falls back to 60 s")
+    }
+
     func testFailedTierCoolsDownAndTheNextTierRuns() async {
         let device = ScriptedBackend(steps: [.fail(TestFailure(description: "model assets missing"))])
         let clock = TestClock(Fixture.start)

@@ -209,7 +209,8 @@ public actor InferenceCoordinator {
     /// Plans, runs and settles one task.
     ///
     /// - Parameter allowExternalOnce: the user approved the external tier for this task only
-    ///   (its cost, and sending its data to that provider). The standing consent is unchanged.
+    ///   (its cost, and sending its data to that provider). The standing consent is unchanged,
+    ///   and a standing "Never" still wins.
     public func submit(_ task: InferenceTask, allowExternalOnce: Bool = false) async -> SubmissionResult {
         nextSubmission &+= 1
         let submission = nextSubmission
@@ -319,7 +320,8 @@ public actor InferenceCoordinator {
 
     private func context(at now: Date, allowExternalOnce: Bool) -> PlanningContext {
         PlanningContext(privateCloud: privateCloud.snapshot, external: external.snapshot,
-                        consent: allowExternalOnce ? .granted : consent,
+                        // A standing "Never" wins over a one-time approval.
+                        consent: consent == .denied ? .denied : (allowExternalOnce ? .granted : consent),
                         unavailableUntil: unavailableUntil, now: now)
     }
 

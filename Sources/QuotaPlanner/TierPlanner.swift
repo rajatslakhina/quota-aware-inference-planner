@@ -127,8 +127,9 @@ public struct PlanningContext: Sendable {
 ///
 /// Policy, in order: the cheapest tier that the data policy allows, that can reason if the task
 /// needs it, whose evaluated quality passes the feature's threshold, whose context fits (chunking
-/// where the tier allows it), that the budget (and, for the external API, the task class and the
-/// user's consent) allows, and that is not cooling down after a failure.
+/// where the tier allows it), that the budget allows (for the external API: the task class, the
+/// daily cap, and a consent that is not "Never"), that is not cooling down after a failure, and,
+/// for the external API, that the user has approved (otherwise the user is asked).
 /// The coordinator never starts a task on a metered tier unless the ledger can reserve every
 /// request it needs first. (The provider can still refuse part-way if something outside this
 /// coordinator spent the same quota; see the README's limits.)
