@@ -139,11 +139,6 @@ public struct TierPlanner: Sendable {
 
     public init(configuration: PlannerConfiguration) { self.configuration = configuration }
 
-    /// Requests `task` would cost on a tier with `capability`, or nil if it cannot fit.
-    ///
-    /// Chunked tasks are planned as map-reduce: each map request carries the instructions, a slice
-    /// of the input and room for `outputTokens`; one reduce request then reads every map output.
-    /// If the reduce request would not fit either, the task does not fit (no multi-level reduce).
     /// Input tokens each map request may carry when `task` is chunked on `capability`, or nil if
     /// the output and instructions leave no room for input. The planner only prices the split;
     /// the app's adapter performs it, in slices of at most this size, and must make no more than
@@ -155,6 +150,11 @@ public struct TierPlanner: Sendable {
         return slice > 0 ? slice : nil
     }
 
+    /// Requests `task` would cost on a tier with `capability`, or nil if it cannot fit.
+    ///
+    /// Chunked tasks are planned as map-reduce: each map request carries the instructions, a slice
+    /// of the input and room for `outputTokens`; one reduce request then reads every map output.
+    /// If the reduce request would not fit either, the task does not fit (no multi-level reduce).
     public static func estimate(_ task: InferenceTask, on capability: TierCapability,
                                 instructionTokens: Int) -> RequestEstimate? {
         let context = capability.contextTokens
@@ -235,7 +235,8 @@ public struct TierPlanner: Sendable {
         case .unevaluated: return .skipped(.unevaluated)
         }
         guard let estimate = Self.estimate(task, on: capability, instructionTokens: configuration.instructionTokens) else {
-            let single = Saturating.add(Saturating.add(task.inputTokens, task.outputTokens), configuration.instructionTokens)
+            let single = Saturating.add(Saturating.add(task.inputTokens, task.outputTokens),
+                                        max(0, configuration.instructionTokens))
             return .skipped(.contextTooLarge(neededTokens: single, limit: capability.contextTokens))
         }
         let assignment = TierAssignment(tier: tier, estimate: estimate)

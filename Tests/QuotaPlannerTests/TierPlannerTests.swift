@@ -35,6 +35,11 @@ final class TierPlannerTests: XCTestCase {
     func testOnDeviceIsSkippedForContextWhenQualityWouldPass() {
         let plan = planner.plan(Fixture.task("t", Fixture.rewrite, input: 5_000), context: Fixture.context())
         XCTAssertEqual(skip(plan, .onDevice), .contextTooLarge(neededTokens: 6_012, limit: 4_096))
+        var negative = Fixture.configuration
+        negative.instructionTokens = -10_000
+        let clamped = TierPlanner(configuration: negative).plan(Fixture.task("t", Fixture.rewrite, input: 5_000), context: Fixture.context())
+        XCTAssertEqual(skip(clamped, .onDevice), .contextTooLarge(neededTokens: 5_500, limit: 4_096),
+                       "instructions set negative after init count as zero in the reason")
         XCTAssertEqual(plan.decision, .run(TierAssignment(tier: .privateCloud, estimate: RequestEstimate(requests: 1, chunks: 1))))
     }
 

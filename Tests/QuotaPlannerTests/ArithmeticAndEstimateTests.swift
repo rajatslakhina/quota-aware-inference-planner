@@ -86,6 +86,8 @@ final class RequestEstimateTests: XCTestCase {
         let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 500)
         let slice = TierPlanner.sliceTokens(for: task, on: cloud, instructionTokens: 0)
         XCTAssertEqual(slice, cloud.contextTokens - 500)
+        XCTAssertEqual(TierPlanner.sliceTokens(for: task, on: cloud, instructionTokens: -5_000), cloud.contextTokens - 500,
+                       "negative instructions count as zero")
         let chunks = TierPlanner.estimate(task, on: cloud, instructionTokens: 0)?.chunks
         XCTAssertEqual(chunks, Saturating.ceilDivide(100_000, by: cloud.contextTokens - 500))
         let full = Fixture.task("f", Fixture.longDocument, input: 10, output: cloud.contextTokens)

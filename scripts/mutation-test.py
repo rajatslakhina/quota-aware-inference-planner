@@ -196,6 +196,8 @@ MUTANTS = [
     ("Model.swift", "lhs.rawValue < rhs.rawValue", "lhs.rawValue > rhs.rawValue", "tiers sort most expensive first"),
     ("InferenceCoordinator.swift", "                settle(assignment.tier, reservation, charging: nil)\n                advanceLedgers(to: clock())\n", "                settle(assignment.tier, reservation, charging: nil)\n", "a refusal after the reset is compared with the old period"),
     ("TierPlanner.swift", "return slice > 0 ? slice : nil", "return slice >= 0 ? slice : nil", "a slice with no room for input is offered"),
+    ("TierPlanner.swift", "                                        max(0, instructionTokens))", "                                        instructionTokens)", "the public slice size grows with negative instructions"),
+    ("TierPlanner.swift", "                                        max(0, configuration.instructionTokens))", "                                        configuration.instructionTokens)", "a skip reason reports fewer tokens than the task needs"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",
