@@ -164,8 +164,9 @@ public struct PlannerConfiguration: Sendable {
         self.externalAllowedFor = externalAllowedFor
     }
 
-    /// The context sizes this demo assumes: 4K on device, 32K on Private Cloud Compute, 200K on the
-    /// external API. Replace them with the numbers your SDK versions document.
+    /// Placeholder context sizes: 4K on device and 32K on Private Cloud Compute (Apple documents
+    /// 4–8K and 32K), 200K on the external API (an assumption). Replace them with the numbers
+    /// your SDK versions document; these defaults may change in a minor release.
     public static func standard(quality: QualityGate) -> PlannerConfiguration {
         PlannerConfiguration(
             capabilities: [

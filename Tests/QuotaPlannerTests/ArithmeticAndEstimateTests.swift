@@ -71,6 +71,14 @@ final class RequestEstimateTests: XCTestCase {
         XCTAssertNil(TierPlanner.estimate(larger, on: cloud, instructionTokens: 512))
     }
 
+    func testReduceStepThatExactlyFillsTheContextFits() {
+        // Context 1_000, no instructions, output 250: slices of 750, so 2_250 tokens need 3 maps,
+        // and the reduce request holds 3 × 250 + 250 = 1_000 tokens exactly.
+        let small = TierCapability(contextTokens: 1_000, supportsReasoning: true, supportsChunking: true)
+        let task = Fixture.task("t", Fixture.longDocument, input: 2_250, output: 250)
+        XCTAssertEqual(TierPlanner.estimate(task, on: small, instructionTokens: 0), RequestEstimate(requests: 4, chunks: 3))
+    }
+
     func testExtremeTokenCountsSaturateInsteadOfTrapping() {
         let task = Fixture.task("t", Fixture.longDocument, input: Int.max, output: 0)
         let estimate = TierPlanner.estimate(task, on: cloud, instructionTokens: Int.max)

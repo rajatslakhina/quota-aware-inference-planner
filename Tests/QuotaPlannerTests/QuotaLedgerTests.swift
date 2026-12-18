@@ -22,6 +22,11 @@ final class QuotaLedgerTests: XCTestCase {
                        "interactive work may use the reserve")
     }
 
+    func testBackgroundRequestForExactlyTheHeadroomIsRefusedForTheReserveNotForLackOfQuota() {
+        var ledger = Fixture.ledger(allowance: 5, reserve: 1)
+        XCTAssertEqual(ledger.reserve(5, for: .background, id: id1), .refused(.interactiveReserve(available: 4)))
+    }
+
     func testRefusesNonPositiveAmountsAndDuplicateIDs() {
         var ledger = Fixture.ledger()
         XCTAssertEqual(ledger.reserve(0, for: .interactive, id: id1), .refused(.nonPositiveAmount))
@@ -173,6 +178,11 @@ final class QuotaLedgerTests: XCTestCase {
         // is 08:00:00 UTC.
         let justBefore = Date(timeIntervalSince1970: 1_799_135_999)
         XCTAssertEqual(schedule.nextReset(after: justBefore), Date(timeIntervalSince1970: 1_799_136_000))
+    }
+
+    func testScheduleThatAnswersWithTheSameInstantFallsBackToOneDay() {
+        let stuck = ResetSchedule { $0 }
+        XCTAssertEqual(stuck.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(Fixture.day))
     }
 
     func testScheduleThatAnswersInThePastFallsBackToOneDay() {

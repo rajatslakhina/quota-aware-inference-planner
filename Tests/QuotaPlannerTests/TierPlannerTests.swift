@@ -118,6 +118,13 @@ final class TierPlannerTests: XCTestCase {
                                                                    resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
     }
 
+    func testExternalCapThatExactlyCoversTheTaskAdmitsIt() {
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(5), external: Fixture.ledger(allowance: 1, reserve: 0),
+                                                               consent: .granted))
+        XCTAssertEqual(plan.decision, .run(TierAssignment(tier: .externalAPI, estimate: RequestEstimate(requests: 1, chunks: 1))))
+    }
+
     func testExternalDailyCapIsEnforced() {
         let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
         var cap = Fixture.ledger(allowance: 1, reserve: 0)
