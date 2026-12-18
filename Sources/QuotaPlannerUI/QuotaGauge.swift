@@ -2,8 +2,8 @@ import SwiftUI
 import QuotaPlanner
 
 /// A ledger at a glance: one cell per request when the allowance is small enough to count,
-/// a proportional bar otherwise. Used cells are filled, in-flight cells are hatched, and the cells
-/// kept for interactive work are outlined.
+/// a proportional bar otherwise. Used cells are orange, in-flight cells are yellow, free cells are
+/// green, and the cells kept for interactive work are outlined in blue.
 public struct QuotaGauge: View {
     private let title: String
     private let snapshot: QuotaSnapshot

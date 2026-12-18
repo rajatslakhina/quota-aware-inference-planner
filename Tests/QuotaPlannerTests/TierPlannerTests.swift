@@ -209,6 +209,24 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(plan.decision, .deferUntil(Fixture.start.addingTimeInterval(Fixture.day)))
     }
 
+    func testCoolingExternalTierStillAwaitingConsentIsReportedAsRecovering() {
+        // The user is asked once the tier has recovered, not while it would fail anyway.
+        let until = Fixture.start.addingTimeInterval(30)
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(5), consent: .notAsked,
+                                                               unavailable: [.externalAPI: until]))
+        XCTAssertEqual(skip(plan, .externalAPI), .unavailable(until: until))
+        XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: until)))
+    }
+
+    func testTaskNeedingExactlyTheWholeAllowanceCanRunAfterTheReset() {
+        // Allowance 3, all spent, the contract needs 3: refuse for today, not "never fits".
+        let task = Fixture.task("t", Fixture.longDocument, input: 50_000, policy: .appleOnly)
+        let plan = planner.plan(task, context: Fixture.context(privateCloud: spent(3, allowance: 3, reserve: 0)))
+        XCTAssertEqual(plan.decision, .refuse(.quotaInsufficient(needed: 3, available: 0,
+                                                                 resetDate: Fixture.start.addingTimeInterval(Fixture.day))))
+    }
+
     func testInteractiveTaskLargerThanTheWholeAllowanceSaysSo() {
         let task = Fixture.task("t", Fixture.longDocument, input: 150_000, output: 1_000, policy: .appleOnly)
         let plan = planner.plan(task, context: Fixture.context())

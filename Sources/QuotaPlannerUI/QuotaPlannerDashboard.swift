@@ -47,8 +47,8 @@ final class DashboardModel {
 /// A complete screen over an `InferenceCoordinator`: both budgets, the latest plan with its
 /// per-tier reasons, a Run button per feature, the consent switch, and the audit log.
 ///
-/// The coordinator is read once, when the view is first created (it is held in `@State`). To
-/// show a different coordinator, give the view a new identity with `.id(_:)`.
+/// The coordinator and `onConsentChange` are read once, when the view is first created (they are
+/// held in `@State`). To change either, give the view a new identity with `.id(_:)`.
 public struct QuotaPlannerDashboard: View {
     @State private var model: DashboardModel
     private let tasks: [InferenceTask]

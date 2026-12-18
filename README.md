@@ -55,7 +55,7 @@ The decision rules, in the order the planner applies them:
 3. Skip a tier that would qualify but is cooling down after a failure.
 4. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not take the last `interactiveReserve` requests.
 5. The external API is for interactive work only (configurable), needs the user's consent, and has its own daily cap. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`); either way it covers both the cost and sending that task's data to the third-party provider.
-6. If nothing ran: ask for consent if the external API would work. Otherwise, if a tier that would take the task right now (budget and consent included) is only cooling down, background work is deferred until it recovers (or the reset, if sooner) and interactive work is told when it recovers. Failing that, background work is deferred to the reset, unless it is bigger than background work can ever have in one day; interactive work is refused with the reason (how many requests it needs and how many are left, or that it is bigger than any day allows).
+6. If nothing ran: ask for consent if the external API would work. Otherwise, if a tier that passes every gate (budget included, and consent not refused) is only cooling down, background work is deferred until it recovers (or the reset, if sooner) and interactive work is told when it recovers. Failing that, background work is deferred to the reset, unless it is bigger than background work can ever have in one day; interactive work is refused with the reason (how many requests it needs and how many are left, or that it is bigger than any day allows).
 
 ## Design decisions and trade-offs
 
@@ -91,15 +91,15 @@ The decision rules, in the order the planner applies them:
 
 ## Verification
 
-- **83 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on commit `f5641b4` (tag v1.0.4). Later commits change only documentation.
+- **86 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.5.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 43 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 43 of 43 killed locally on `f5641b4`. It reports which mutants were killed, not which test killed each.
-- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. No CI run had completed when this was written (macOS runners were queued); the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions) shows each commit's result.
+- **Mutation check:** `scripts/mutation-test.py` applies 45 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 45 of 45 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. CI results for each commit are on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.4")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.5")
 ```
 
 ```swift

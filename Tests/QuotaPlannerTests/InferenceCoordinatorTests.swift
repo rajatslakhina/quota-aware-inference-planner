@@ -104,6 +104,19 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(headroom, 0)
     }
 
+    func testProviderRefusalWhoseCountLeavesExactlyEnoughRoomStillStopsRetries() async {
+        // The report leaves 1 request and the task needs 1, yet the provider refused it: the
+        // report contradicts the refusal, so the period is treated as spent.
+        let report = QuotaStatus(used: 4, allowance: 5, resetDate: Fixture.start.addingTimeInterval(Fixture.day))
+        let cloud = ScriptedBackend(fallback: .fail(BackendFailure.quotaLimitReached(report)))
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let calls = await cloud.calls
+        XCTAssertEqual(calls, 1)
+        let headroom = await coordinator.status().privateCloud.headroom
+        XCTAssertEqual(headroom, 0)
+    }
+
     func testFailedTierCoolsDownAndTheNextTierRuns() async {
         let device = ScriptedBackend(steps: [.fail(TestFailure(description: "model assets missing"))])
         let clock = TestClock(Fixture.start)

@@ -160,8 +160,9 @@ public struct TierPlanner: Sendable {
         var consentCandidate: TierAssignment?
         /// Requests PCC would need, if PCC was skipped only for budget.
         var quotaShortfall: Int?
-        /// Tiers that would take the task right now (policy, quality, fit, budget and consent all
-        /// pass) except that they are cooling down after a failure, and until when.
+        /// Tiers that pass policy, quality, fit and budget, whose consent (for the external API) is
+        /// not refused, but that are cooling down after a failure, and until when. An external tier
+        /// still waiting for consent counts: the user is asked once it has recovered.
         var coolingDown: [InferenceTier: Date] = [:]
     }
 
