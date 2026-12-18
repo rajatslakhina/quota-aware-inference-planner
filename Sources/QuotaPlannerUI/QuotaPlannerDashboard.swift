@@ -14,10 +14,6 @@ final class DashboardModel {
 
     init(coordinator: InferenceCoordinator) { self.coordinator = coordinator }
 
-    func refresh() async {
-        status = await coordinator.status()
-    }
-
     func run(_ task: InferenceTask, allowExternalOnce: Bool = false) async {
         guard !running.contains(task.id) else { return }
         running.insert(task.id)
@@ -28,6 +24,25 @@ final class DashboardModel {
     }
 
     var onConsentChange: (@MainActor (ExternalConsent) -> Void)?
+    /// What the consent picker shows. Set synchronously on a tap, so the control does not snap
+    /// back while the coordinator is being updated.
+    private(set) var consentSelection: ExternalConsent = .notAsked
+    private var consentWritesInFlight = 0
+
+    func refresh() async {
+        let latest = await coordinator.status()
+        status = latest
+        if consentWritesInFlight == 0 { consentSelection = latest.consent }
+    }
+
+    func selectConsent(_ consent: ExternalConsent) {
+        consentSelection = consent
+        consentWritesInFlight += 1
+        Task {
+            await setConsent(consent)
+            consentWritesInFlight -= 1
+        }
+    }
 
     func setConsent(_ consent: ExternalConsent) async {
         await coordinator.setConsent(consent)
@@ -137,8 +152,7 @@ public struct QuotaPlannerDashboard: View {
             }
             ForEach(tasks) { task in
                 FeatureRow(task: task, isRunning: model.running.contains(task.id), result: model.results[task.id],
-                           run: { Task { await model.run(task) } },
-                           allowOnceAndRun: { Task { await model.run(task, allowExternalOnce: true) } })
+                           run: { Task { await model.run(task) } })
             }
         }
     }
@@ -146,8 +160,8 @@ public struct QuotaPlannerDashboard: View {
     @ViewBuilder private var consentSection: some View {
         Section {
             Picker("External API", selection: Binding(
-                get: { model.status?.consent ?? .notAsked },
-                set: { newValue in Task { await model.setConsent(newValue) } })) {
+                get: { model.consentSelection },
+                set: { model.selectConsent($0) })) {
                 Text("Ask").tag(ExternalConsent.notAsked)
                 Text("Allow").tag(ExternalConsent.granted)
                 Text("Never").tag(ExternalConsent.denied)
@@ -201,7 +215,6 @@ private struct FeatureRow: View {
     let isRunning: Bool
     let result: SubmissionResult?
     let run: () -> Void
-    let allowOnceAndRun: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -219,11 +232,6 @@ private struct FeatureRow: View {
             }
             if let result {
                 Text(result.explanation).font(.caption).foregroundStyle(color(for: result))
-                if case .needsConsent = result, !isRunning {
-                    Button("Allow once: send to the external API", action: allowOnceAndRun)
-                        .font(.caption)
-                        .buttonStyle(.borderedProminent)
-                }
             }
         }
         .padding(.vertical, 2)

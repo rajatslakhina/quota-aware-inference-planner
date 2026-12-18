@@ -135,7 +135,9 @@ public actor InferenceCoordinator {
     /// Sets the standing answer. Prefer `submit(_:allowExternalOnce:)` for a single task.
     public func setConsent(_ consent: ExternalConsent) { self.consent = consent }
 
-    /// Feeds a quota report the app obtained outside a task (for example at launch).
+    /// Feeds a quota report the app obtained outside a task (for example at launch). This is the
+    /// only way the external API's cap can change: there the report is the app's own setting
+    /// (say, a new daily cap from remote config), so its allowance and period are adopted.
     /// Reports for the on-device tier are ignored: it is not metered.
     public func observe(_ status: QuotaStatus, for tier: InferenceTier) {
         advanceLedgers(to: clock())
@@ -225,7 +227,7 @@ public actor InferenceCoordinator {
                 // Suspension point above: other calls may have run. Settle by id, re-read ledgers.
                 settle(assignment.tier, reservation, charging: outcome.meteredRequests)
                 if let status = outcome.quotaStatus {
-                    observe(status, for: assignment.tier)
+                    providerReported(status, for: assignment.tier)
                 }
                 record(task, submission, evaluations: plan.evaluations,
                        .completed(tier: assignment.tier, meteredRequests: outcome.meteredRequests))
@@ -334,14 +336,28 @@ public actor InferenceCoordinator {
         case .onDevice:
             coolDown(tier, now: clock())
         case .privateCloud:
+            // Decide before adopting the report: a report can itself move the period forward.
+            let sameDay = privateCloud.resetDate == period
             if let status { privateCloud.observe(status) }
-            guard privateCloud.resetDate == period else { return }
+            guard sameDay else { return }
             if status == nil || privateCloud.snapshot.headroom >= needed {
                 privateCloud.markExhausted()
             }
         case .externalAPI:
-            if let status { external.observe(status) }
+            if let status { external.raiseCount(from: status) }
             coolDown(tier, now: clock())
+        }
+    }
+
+    /// A quota report that came back with a backend's response. PCC's quota is the provider's,
+    /// so its report is adopted. The external API's budget is the app's own cap: the provider's
+    /// figures describe the provider's limits, so they can raise the count but never change the
+    /// cap's allowance or period.
+    private func providerReported(_ status: QuotaStatus, for tier: InferenceTier) {
+        switch tier {
+        case .onDevice: break
+        case .privateCloud: privateCloud.observe(status)
+        case .externalAPI: external.raiseCount(from: status)
         }
     }
 

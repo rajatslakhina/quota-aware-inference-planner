@@ -211,6 +211,14 @@ public struct QuotaLedger: QuotaAccounting {
         allowance = status.allowance
     }
 
+    /// Raises the count from a report without adopting its allowance or period: for budgets the
+    /// app owns (such as its own cap on a paid API), where a provider's figures describe the
+    /// provider's limits, not the app's. Only a report for this exact period is used.
+    public mutating func raiseCount(from status: QuotaStatus) {
+        guard status.resetDate == resetDate else { return }
+        used = max(used, status.used)
+    }
+
     /// Starts a new period once `now` reaches the reset date. A clock that moves backwards never
     /// un-resets: the reset date only moves forward.
     public mutating func advance(to now: Date) {

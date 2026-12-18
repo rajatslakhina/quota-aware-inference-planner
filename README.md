@@ -14,7 +14,7 @@ With iOS 27.3, Apple's Private Cloud Compute (PCC) model for third-party apps co
 
 QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**. That prevents all three failures as far as this app's own spending goes; quota spent elsewhere on the device is covered under [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters, not constants in the code.
 
-> **Demo app:** (added after the companion repo is pushed — see below)
+> **Demo app:** (added after the companion repo is pushed)
 
 ## Why this matters
 
@@ -65,7 +65,7 @@ The decision rules, in the order the planner applies them:
 
 **An interactive reserve, not a priority queue.** The budget is per day, not per second, so there is nothing to queue for: what matters is that background work cannot spend the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
 
-**The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone.
+**The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone. The cap is the app's own setting, so figures a third-party provider reports with a response can raise its count for the same day but never change its allowance or period; only `observe(_:for: .externalAPI)` can.
 
 **Cheapest passing tier, not best tier.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
@@ -93,16 +93,16 @@ The decision rules, in the order the planner applies them:
 
 ## Verification
 
-- **87 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.7.
+- **90 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.8.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 45 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 45 of 45 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 49 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 49 of 49 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots.
-- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions); when this was written, none had yet completed all three jobs (earlier runs were cancelled when a newer commit superseded them).
+- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions); when this was written, none had yet completed all three jobs (earlier runs were cancelled by hand when a newer commit superseded them; the workflow now cancels superseded runs itself).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.7")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.8")
 ```
 
 ```swift

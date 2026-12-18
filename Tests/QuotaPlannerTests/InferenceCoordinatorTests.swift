@@ -117,6 +117,44 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(headroom, 0)
     }
 
+    func testProviderFiguresNeverRewriteTheAppsOwnExternalCap() async {
+        // A third-party provider reports its own monthly limit with a refusal and with a success.
+        let monthEnd = Fixture.start.addingTimeInterval(20 * Fixture.day)
+        let providerLimits = QuotaStatus(used: 3, allowance: 1_000, resetDate: monthEnd)
+        let external = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(providerLimits)),
+                                               .succeed(meteredRequests: 1, status: providerLimits)])
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, externalCap: 20, external: external, clock: clock)
+        _ = await coordinator.submit(longDocument, allowExternalOnce: true)
+        clock.advance(by: 60)
+        _ = await coordinator.submit(longDocument, allowExternalOnce: true)
+        let cap = await coordinator.status().external
+        XCTAssertEqual(cap.allowance, 20, "the cap is the app's setting")
+        XCTAssertEqual(cap.resetDate, Fixture.start.addingTimeInterval(Fixture.day), "and so is its daily period")
+        XCTAssertEqual(cap.used, 1)
+    }
+
+    func testExternalReportForTheCapsOwnPeriodCanRaiseItsCount() async {
+        let reset = Fixture.start.addingTimeInterval(Fixture.day)
+        let external = ScriptedBackend(steps: [.succeed(meteredRequests: 1, status: QuotaStatus(used: 4, allowance: 1_000, resetDate: reset))])
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, externalCap: 20, external: external)
+        _ = await coordinator.submit(longDocument, allowExternalOnce: true)
+        let cap = await coordinator.status().external
+        XCTAssertEqual(cap.used, 4)
+        XCTAssertEqual(cap.allowance, 20)
+    }
+
+    func testContradictingRefusalWithALaterPeriodStillStopsRetries() async {
+        // The refusal's report moves to the next period and shows plenty of room: still a
+        // contradiction, so PCC must not be called again.
+        let report = QuotaStatus(used: 0, allowance: 5, resetDate: Fixture.start.addingTimeInterval(2 * Fixture.day))
+        let cloud = ScriptedBackend(fallback: .fail(BackendFailure.quotaLimitReached(report)))
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let calls = await cloud.calls
+        XCTAssertEqual(calls, 1)
+    }
+
     func testFailedTierCoolsDownAndTheNextTierRuns() async {
         let device = ScriptedBackend(steps: [.fail(TestFailure(description: "model assets missing"))])
         let clock = TestClock(Fixture.start)
