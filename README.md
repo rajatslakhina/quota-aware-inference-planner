@@ -77,11 +77,15 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 **A floor for interactive work.** The budget is counted per day, with no per-second rate to smooth, so there is nothing to queue for: what matters is that background work cannot reserve the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
 
-**The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone. The cap is the app's own setting, and a third party's figures describe its own limits (often per API key, across all users), so quota reports that come back from the external API are ignored; only `observe(_:for: .externalAPI)` changes the cap.
+**The higher count wins.** The ledger's count is an estimate between reports.
+
+- A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it). A report for a later period is adopted whole; one for an earlier period is ignored.
+- When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A refusal made before the reset leaves the new period alone.
+- A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone. The cap is the app's own setting, and a third party's figures describe its own limits (often per API key, across all users). So quota reports from the external API are ignored; only `observe(_:for: .externalAPI)` changes the cap.
 
 **The cheapest tier that clears the bar wins.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
-**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in `QuotaPlannerDashboard` (QuotaPlannerUI, and so in the demo) it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting caps paid requests. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
+**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in QuotaPlannerUI's `QuotaPlannerDashboard`, which the demo uses, it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting caps paid requests. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
 
 **The planner is a pure function.** No clock, no I/O: every decision in the tests is a table lookup with no mocks. State lives in the actor.
 
@@ -121,6 +125,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
   1. PCC: restore the saved `used` and `resetDate`; restore the saved allowance only if it came from a provider report, otherwise pass the allowance the app is configured with now.
   2. External API: restore the saved `used` and `resetDate` with the cap the app is configured with now; without a restore, each relaunch gives the cap back in full.
   3. Requests in flight when the app was terminated are not restored, so if the provider charged them the restored count is low by that much.
+- **A count-less refusal just after the local reset spends the whole new day.** The ledger's period ends at local midnight; Apple's limits reset "around midnight". If PCC refuses without a count shortly after the local reset (the provider has not reset yet, or the device clock is ahead), the new period is marked spent and PCC stays unused until the next reset. Nothing un-marks it, because Apple sends no count.
 - **The ledgers trust the device clock.** Moving it forward starts a new period early: the PCC estimate and the external API's daily cap refill (the provider's own count does not). Use a trusted time source for `clock:` if the cap guards real spend.
 - **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation. To signal their own timeout, a backend may throw any error, including `CancellationError`: unless the caller's task was cancelled, the coordinator treats it as a tier failure (cool-down and fallback); only the caller's own cancellation returns `.cancelled`.
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
@@ -129,16 +134,16 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **122 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.32.
+- **122 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.34.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 128 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 126 of 126 killed locally on the same commit. It does not record which test killed each mutant.
+- **Mutation check:** `scripts/mutation-test.py` applies 128 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 128 of 128 killed locally on the same commit. It does not record which test killed each mutant.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.33")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.34")
 ```
 
 ```swift

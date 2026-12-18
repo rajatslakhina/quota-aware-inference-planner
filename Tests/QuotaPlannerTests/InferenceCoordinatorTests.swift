@@ -179,6 +179,8 @@ final class InferenceCoordinatorTests: XCTestCase {
         _ = await coordinator.submit(longDocument)
         let calls = await cloud.calls
         XCTAssertEqual(calls, 1)
+        let headroom = await coordinator.status().privateCloud.headroom
+        XCTAssertEqual(headroom, 0, "the later period must be marked spent, not merely cooled down")
     }
 
     func testStandingNeverWinsOverAOneTimeApproval() async {
