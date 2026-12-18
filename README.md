@@ -55,7 +55,7 @@ The decision rules, in the order the planner applies them:
 
 1. Try tiers cheapest first: on device, then PCC, then the external API. Pick the first that passes every gate.
 2. Skip a tier the task's `DataPolicy` forbids, one that cannot reason when the task needs it, one whose eval score for the feature is missing or below the bar, and one the task does not fit. In `.standard`, the on-device tier does not chunk, so it means one request (the eval scores were measured single-pass); chunking is set per tier. PCC and the external API may chunk: map requests over input slices plus one reduce request that must itself fit. The planner prices the split; the app's adapter performs it (see the limits).
-3. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not take the last `interactiveReserve` requests.
+3. On PCC, admit only if **all** the requests fit what this task class may use. Background work may not reserve the last `interactiveReserve` requests.
 4. The external API is for interactive work only (configurable), has its own daily cap, and is skipped if the user chose "Never"; otherwise it needs consent. Consent is either a standing answer or a one-time approval for a single task (`submit(_:allowExternalOnce:)`), and a standing "Never" always wins over a one-time approval; either way it covers both the cost and sending that task's data to the third-party provider.
 5. Skip a tier that passes all of the above but is cooling down after a failure; only then ask for consent.
 6. If nothing ran, the result depends on why:
@@ -81,7 +81,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 **The cheapest tier that clears the bar wins.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
-**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in the demo's dashboard it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting guards money. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
+**Escalation is explicit and one-shot by default.** `notAsked` produces a `needsConsent` result; the dashboard turns it into "Allow once", which approves that one task. A standing "always" is a separate setting (in the demo's dashboard it is one tap on the consent picker, with no confirmation; an app that ships this should confirm it and list the features it releases). The cap is a second `QuotaLedger`, so the same tested accounting caps paid requests. The standing answer applies to every feature whose policy is `.anyProvider`; it is not per feature.
 
 **The planner is a pure function.** No clock, no I/O: every decision in the tests is a table lookup with no mocks. State lives in the actor.
 
@@ -125,7 +125,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.25.
+- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.26.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 120 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 120 of 120 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
@@ -134,7 +134,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.25")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.26")
 ```
 
 ```swift

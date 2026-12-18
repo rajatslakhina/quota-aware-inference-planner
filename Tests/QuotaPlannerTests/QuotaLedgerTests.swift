@@ -13,7 +13,7 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.snapshot.headroom, 0)
     }
 
-    func testBackgroundWorkCannotTakeTheInteractiveReserve() {
+    func testBackgroundWorkCannotReserveTheInteractiveReserve() {
         var ledger = Fixture.ledger(allowance: 5, reserve: 2)
         XCTAssertEqual(ledger.reserve(4, for: .background, id: id1), .refused(.interactiveReserve(available: 3)))
         XCTAssertEqual(ledger.reserve(3, for: .background, id: id1), .reserved)

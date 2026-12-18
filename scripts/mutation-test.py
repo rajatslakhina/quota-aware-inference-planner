@@ -387,6 +387,7 @@ def main() -> int:
         signal.signal(signum, _exit_on_signal)
     reap_abandoned_runs()
     survivors = []
+    resource_kills = []
     with tempfile.TemporaryDirectory(prefix=f"{SCRATCH_PREFIX}{os.getpid()}-") as scratch:
         root = os.path.join(scratch, "pkg")
         try:
@@ -423,6 +424,8 @@ def mutate(here: str, root: str, survivors: list) -> int:
             continue
         outcome = run_tests(root)
         killed = outcome != "passed"
+        if outcome in ("timeout", "memory"):
+            resource_kills.append(meaning)
         with open(path, "w") as handle:
             handle.write(source)
         reason = "" if outcome in ("passed", "failed") else f" ({outcome})"
@@ -430,7 +433,10 @@ def mutate(here: str, root: str, survivors: list) -> int:
         if not killed:
             survivors.append(meaning)
     print(f"\n{len(MUTANTS) - len(survivors)} of {len(MUTANTS)} mutants killed")
-    return 1 if survivors else 0
+    print(f"timeout/memory kills: {len(resource_kills)}")
+    # A kill by timeout or memory limit only shows that something hung or grew; it does not show
+    # that a test caught the bug. Treat it as a failure so it is fixed rather than counted.
+    return 1 if survivors or resource_kills else 0
 
 
 if __name__ == "__main__":

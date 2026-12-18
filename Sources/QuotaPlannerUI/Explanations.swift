@@ -15,7 +15,7 @@ public extension SkipReason {
         case .contextTooLarge(let needed, let limit): "Needs \(needed.formatted()) tokens; holds \(limit.formatted())."
         case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud \(needed.requestsWord); \(available) left today."
         case .interactiveReserve(let needed, let available):
-            "Needs \(needed); background work may use \(available). The rest is kept for what you ask next."
+            "Needs \(needed) cloud \(needed.requestsWord); background work may use \(available). The rest is kept for what you ask next."
         case .taskClassNotAllowed: "This kind of task may not use the paid tier."
         case .consentDenied: "You chose never to use the external API."
         case .consentNotAsked: "Would work, but sends this task's data to a third party and costs money, so it needs your OK."

@@ -2,6 +2,15 @@ import XCTest
 @testable import QuotaPlanner
 
 final class InferenceCoordinatorTests: XCTestCase {
+    /// Waits until `backend` has been called, giving up (instead of hanging) if it never is.
+    private func waitForFirstCall(_ backend: ScriptedBackend) async -> Bool {
+        for _ in 0..<100_000 {
+            if await backend.calls > 0 { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
     private func makeCoordinator(
         allowance: Int = 5, reserve: Int = 1, externalCap: Int = 20,
         onDevice: ScriptedBackend = ScriptedBackend(), privateCloud: ScriptedBackend = ScriptedBackend(),
@@ -153,7 +162,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
         let document = longDocument
         let pending = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         clock.set(Fixture.start.addingTimeInterval(Fixture.day))
         await cloud.release()
         _ = await pending.value
@@ -243,7 +252,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud)
         let document = longDocument
         let task = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         let reservedWhileRunning = await coordinator.status().privateCloud.reserved
         XCTAssertEqual(reservedWhileRunning, 1)
         task.cancel()
@@ -404,7 +413,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
         let document = longDocument
         let pending = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         clock.set(Fixture.start.addingTimeInterval(Fixture.day))
         _ = await coordinator.status()
         await cloud.release()
@@ -422,7 +431,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
         let document = longDocument
         let pending = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         clock.set(Fixture.start.addingTimeInterval(Fixture.day))
         await cloud.release()
         let result = await pending.value
@@ -441,7 +450,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
         let document = longDocument
         let pending = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         clock.set(Fixture.start.addingTimeInterval(Fixture.day))
         await cloud.release()
         let result = await pending.value
@@ -453,7 +462,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(privateCloud: cloud)
         let document = longDocument
         let pending = Task { await coordinator.submit(document) }
-        while await cloud.calls == 0 { await Task.yield() }
+        guard await waitForFirstCall(cloud) else { return XCTFail("the backend was never called") }
         pending.cancel()
         await cloud.release()
         let result = await pending.value
