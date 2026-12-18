@@ -31,8 +31,8 @@ final class DashboardModel {
     }
 }
 
-/// A complete screen over an `InferenceCoordinator`: both budgets, a Run button per feature,
-/// the consent switch, the latest plan with its per-tier reasons, and the audit log.
+/// A complete screen over an `InferenceCoordinator`: both budgets, the latest plan with its
+/// per-tier reasons, a Run button per feature, the consent switch, and the audit log.
 public struct QuotaPlannerDashboard: View {
     @State private var model: DashboardModel
     private let tasks: [InferenceTask]
@@ -58,9 +58,9 @@ public struct QuotaPlannerDashboard: View {
     public var body: some View {
         List {
             budgetSection
+            latestSection
             featureSection
             consentSection
-            latestSection
             logSection
         }
         .task {

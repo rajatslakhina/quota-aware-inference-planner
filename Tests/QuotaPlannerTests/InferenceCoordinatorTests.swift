@@ -77,6 +77,32 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.records[1].outcome, .askedConsent(tier: .externalAPI))
     }
 
+    func testProviderRefusalWithACountKeepsWhatIsLeftForSmallerTasks() async {
+        // Another process spent 3 of 5; this task needs 3, so the provider refuses it, but 2 remain.
+        let report = QuotaStatus(used: 3, allowance: 5, resetDate: Fixture.start.addingTimeInterval(Fixture.day))
+        let cloud = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(report))])
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        let contract = Fixture.task("c", Fixture.longDocument, input: 50_000)
+        let result = await coordinator.submit(contract)
+        XCTAssertEqual(result, .needsConsent(TierAssignment(tier: .externalAPI, estimate: RequestEstimate(requests: 1, chunks: 1))))
+        let headroom = await coordinator.status().privateCloud.headroom
+        XCTAssertEqual(headroom, 2)
+        let small = await coordinator.submit(Fixture.task("s", Fixture.rewrite, input: 300, reasoning: true))
+        guard case .completed(.privateCloud, _) = small else { return XCTFail("\(small)") }
+    }
+
+    func testProviderRefusalThatContradictsItsOwnCountStillStopsRetries() async {
+        // The report says 0 used, yet the provider refused: do not believe the room it reports.
+        let report = QuotaStatus(used: 0, allowance: 5, resetDate: Fixture.start.addingTimeInterval(Fixture.day))
+        let cloud = ScriptedBackend(fallback: .fail(BackendFailure.quotaLimitReached(report)))
+        let coordinator = makeCoordinator(privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let calls = await cloud.calls
+        XCTAssertEqual(calls, 1)
+        let headroom = await coordinator.status().privateCloud.headroom
+        XCTAssertEqual(headroom, 0)
+    }
+
     func testFailedTierCoolsDownAndTheNextTierRuns() async {
         let device = ScriptedBackend(steps: [.fail(TestFailure(description: "model assets missing"))])
         let clock = TestClock(Fixture.start)

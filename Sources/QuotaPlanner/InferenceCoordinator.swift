@@ -205,7 +205,7 @@ public actor InferenceCoordinator {
                 return .cancelled
             } catch BackendFailure.quotaLimitReached(let status) {
                 settle(assignment.tier, reservation, charging: nil)
-                exhaust(assignment.tier, reported: status)
+                exhaust(assignment.tier, reported: status, needed: assignment.estimate.requests)
                 lastError = "quota limit reached on \(assignment.tier)"
                 record(task, evaluations: plan.evaluations,
                        .fellBack(from: assignment.tier, reason: "provider reported quota limit reached"))
@@ -260,13 +260,19 @@ public actor InferenceCoordinator {
         }
     }
 
-    private func exhaust(_ tier: InferenceTier, reported status: QuotaStatus?) {
+    /// The provider refused for quota. With a report, adopt its count: the refusal may only mean
+    /// "not enough for this task", and smaller tasks can still use what is left. Without one, or
+    /// if the report still shows room for the refused task (the provider contradicting itself),
+    /// treat the period as spent so the same tier is not retried in a loop.
+    private func exhaust(_ tier: InferenceTier, reported status: QuotaStatus?, needed: Int) {
         switch tier {
         case .onDevice:
             break
         case .privateCloud:
             if let status { privateCloud.observe(status) }
-            privateCloud.markExhausted()
+            if status == nil || privateCloud.snapshot.headroom >= needed {
+                privateCloud.markExhausted()
+            }
         case .externalAPI:
             external.markExhausted()
         }
