@@ -338,6 +338,22 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.privateCloud.headroom, 4)
     }
 
+    func testRefusalAcrossTheResetWithNothingElseTouchingTheCoordinator() async {
+        // Same as above, but no status() call advances the ledger while the call is in flight.
+        let clock = TestClock(Fixture.start)
+        let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(nil)))])
+        let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        while await cloud.calls == 0 { await Task.yield() }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        await cloud.release()
+        let result = await pending.value
+        guard case .completed(.privateCloud, _) = result else { return XCTFail("new day should still have quota: \(result)") }
+        let used = await coordinator.status().privateCloud.used
+        XCTAssertEqual(used, 1)
+    }
+
     func testCancellationReportedWithABackendsOwnErrorDoesNotCoolTheTierDown() async {
         let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "URLError.cancelled")))])
         let coordinator = makeCoordinator(privateCloud: cloud)

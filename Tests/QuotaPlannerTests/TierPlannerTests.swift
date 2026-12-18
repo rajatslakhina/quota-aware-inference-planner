@@ -158,6 +158,13 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(plan.decision, .deferUntil(until))
     }
 
+    func testBackgroundTaskWaitsForTheResetWhenItComesBeforeTheCoolDownEnds() {
+        let cooling = Fixture.start.addingTimeInterval(2 * Fixture.day)
+        let plan = planner.plan(Fixture.task("t", Fixture.digest, .background, input: 9_000),
+                                context: Fixture.context(unavailable: [.privateCloud: cooling]))
+        XCTAssertEqual(plan.decision, .deferUntil(Fixture.start.addingTimeInterval(Fixture.day)))
+    }
+
     func testInteractiveTaskWhoseOnlyTierIsCoolingDownSaysWhenItRecovers() {
         let until = Fixture.start.addingTimeInterval(30)
         let task = Fixture.task("t", Fixture.research, input: 300, policy: .appleOnly)

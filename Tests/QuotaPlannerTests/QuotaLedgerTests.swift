@@ -185,6 +185,36 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(stuck.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(Fixture.day))
     }
 
+    func testInitializersClampNegativeValuesToZero() {
+        let status = QuotaStatus(used: -1, allowance: -1, resetDate: Fixture.start)
+        XCTAssertEqual(status.used, 0)
+        XCTAssertEqual(status.allowance, 0)
+        let snapshot = QuotaSnapshot(allowance: -1, used: -1, reserved: -1, interactiveReserve: -1, resetDate: Fixture.start)
+        XCTAssertEqual(snapshot.allowance, 0)
+        XCTAssertEqual(snapshot.used, 0)
+        XCTAssertEqual(snapshot.reserved, 0)
+        XCTAssertEqual(snapshot.interactiveReserve, 0)
+        XCTAssertEqual(Fixture.ledger(allowance: -3, reserve: 0).allowance, 0)
+        XCTAssertEqual(TierCapability(contextTokens: -5, supportsReasoning: false, supportsChunking: false).contextTokens, 0)
+        XCTAssertEqual(PlannerConfiguration(capabilities: [:], quality: Fixture.quality, instructionTokens: -5,
+                                            externalAllowedFor: []).instructionTokens, 0)
+        XCTAssertEqual(InferenceOutcome(output: "", meteredRequests: -2).meteredRequests, 0)
+    }
+
+    func testApproachingLimitTurnsOnExactlyAtTheReserve() {
+        let atReserve = QuotaSnapshot(allowance: 5, used: 4, reserved: 0, interactiveReserve: 1, resetDate: Fixture.start)
+        XCTAssertTrue(atReserve.isApproachingLimit)
+        let aboveReserve = QuotaSnapshot(allowance: 5, used: 3, reserved: 0, interactiveReserve: 1, resetDate: Fixture.start)
+        XCTAssertFalse(aboveReserve.isApproachingLimit)
+    }
+
+    func testEveryScheduleFallsBackToOneDayForAZeroOrNegativeInterval() {
+        XCTAssertEqual(ResetSchedule.every(0, from: Fixture.start).nextReset(after: Fixture.start),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+        XCTAssertEqual(ResetSchedule.every(-5, from: Fixture.start).nextReset(after: Fixture.start),
+                       Fixture.start.addingTimeInterval(Fixture.day))
+    }
+
     func testScheduleThatAnswersInThePastFallsBackToOneDay() {
         let broken = ResetSchedule { $0.addingTimeInterval(-10) }
         XCTAssertEqual(broken.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(Fixture.day))

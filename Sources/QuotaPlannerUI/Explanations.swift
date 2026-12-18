@@ -29,7 +29,7 @@ public extension RefusalReason {
         switch self {
         case .quotaInsufficient(let needed, let available, let resetDate):
             available == 0
-                ? "Today's cloud requests are used up. More at \(resetDate.shortTime)."
+                ? "No cloud requests are free today (used or in flight). More at \(resetDate.shortTime)."
                 : "Needs \(needed) cloud requests; only \(available) left today. More at \(resetDate.shortTime)."
         case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
