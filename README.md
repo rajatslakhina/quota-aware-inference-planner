@@ -6,11 +6,13 @@
   <img src="docs/demo-asks-before-paying.png" width="280" alt="Demo app: Private Cloud Compute at 0 of 5 left. Analyze contract needs 3 cloud requests, so the app asks before sending it to the external API; each tier shows why it was or was not chosen.">
 </p>
 
-Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and the framework throws `quotaLimitReached` once the quota is spent ([Apple: Adding server-side intelligence with Private Cloud Compute](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)). How big that quota is, Apple does not say. An analysis of iOS 27.3 beta 2 by the software researcher pdfu, as reported by Notebookcheck, puts the standard allowance for third-party apps at **5 tokens a day per device**, one token per metered request, raised for users with eligible iCloud+ subscriptions; a single task can need several requests, and the allowance resets around midnight ([Notebookcheck, 27 Nov 2026](https://www.notebookcheck.net/iOS-27-3-beta-reveals-how-Apple-s-daily-Siri-AI-usage-limits-work.1461666.0.html)). Treat that like a free API and three things go wrong on day one:
+A third-party app reportedly gets **5 Private Cloud Compute (PCC) requests a day per device**, and one task can need several. QuotaPlanner budgets them: for the app's own spending it does not start work the budget cannot finish, two features cannot spend the same request, and interactive work keeps a floor (within the limits below). Treat that allowance like a free API and three things go wrong on day one:
 
 1. A background summarizer spends the allowance at 7 a.m. and the user's first real question at 9 a.m. gets "limit reached".
 2. A long document needs four requests, the app starts it with two left, the third is refused, and the work done by the first two is thrown away.
 3. Two features check "is there quota left?" at the same moment, both see one request, and both spend it.
+
+Where the numbers come from: Apple's PCC model for third-party apps is metered, and the framework throws `quotaLimitReached` once the quota is spent ([Apple: Adding server-side intelligence with Private Cloud Compute](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)). How big that quota is, Apple does not say. An analysis of iOS 27.3 beta 2 by the software researcher pdfu, as reported by Notebookcheck, puts the standard allowance for third-party apps at **5 tokens a day per device**, one token per metered request, raised for users with eligible iCloud+ subscriptions; a single task can need several requests, and the allowance resets around midnight ([Notebookcheck, 27 Nov 2026](https://www.notebookcheck.net/iOS-27-3-beta-reveals-how-Apple-s-daily-Siri-AI-usage-limits-work.1461666.0.html)).
 
 QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**.
 
@@ -134,16 +136,16 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **122 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.34.
+- **123 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.35.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 128 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 128 of 128 killed locally on the same commit. It does not record which test killed each mutant.
+- **Mutation check:** `scripts/mutation-test.py` applies 129 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 129 of 129 killed locally on the same commit. It does not record which test killed each mutant.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.34")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.35")
 ```
 
 ```swift

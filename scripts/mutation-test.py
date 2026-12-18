@@ -217,6 +217,7 @@ MUTANTS = [
     ("QuotaLedger.swift", "if taskClass == .background, after.headroom < after.interactiveReserve {", "if taskClass != .background, after.headroom < after.interactiveReserve {", "the invariant check looks for reserve invasion by interactive work"),
     ("InferenceCoordinator.swift", "if status == nil || privateCloud.snapshot.headroom >= needed {", "if status != nil || privateCloud.snapshot.headroom >= needed {", "a refusal with a count is treated as count-less"),
     ("InferenceCoordinator.swift", "if status == nil || privateCloud.snapshot.headroom >= needed {", "if privateCloud.snapshot.headroom >= needed {", "a count-less refusal leaves a part of the day usable"),
+    ("InferenceCoordinator.swift", "        advanceLedgers(to: now)\n        return planner.plan", "        return planner.plan", "a preview after the reset plans against yesterday's budget"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",

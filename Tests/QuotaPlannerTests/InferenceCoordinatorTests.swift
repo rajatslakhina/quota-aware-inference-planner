@@ -329,6 +329,18 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.records, [])
     }
 
+    func testPreviewSeesTheNewPeriodAfterTheReset() async {
+        // preview is the first call after midnight: it must plan against the new day's budget,
+        // not yesterday's spent one.
+        let clock = TestClock(Fixture.start)
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, clock: clock)
+        let reset = Fixture.start.addingTimeInterval(Fixture.day)
+        await coordinator.observe(QuotaStatus(used: 5, allowance: 5, resetDate: reset), for: .privateCloud)
+        clock.set(reset)
+        let plan = await coordinator.preview(longDocument)
+        XCTAssertEqual(plan.decision, .run(TierAssignment(tier: .privateCloud, estimate: RequestEstimate(requests: 1, chunks: 1))))
+    }
+
     func testPreviewHonoursAOneTimeApprovalButNotOverANever() async {
         let coordinator = makeCoordinator(allowance: 0, reserve: 0)
         let asked = await coordinator.preview(longDocument)
