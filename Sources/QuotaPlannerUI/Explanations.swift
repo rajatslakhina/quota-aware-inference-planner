@@ -33,7 +33,7 @@ public extension RefusalReason {
                 : "Needs \(needed) cloud requests; only \(available) left today. More at \(resetDate.shortTime)."
         case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
-            "Needs \(needed) cloud requests; at most \(allowance) are ever available in a day."
+            "Needs \(needed) cloud requests; at most \(allowance) are available in a day at the current allowance."
         case .noEligibleTier: "No tier can run this task."
         }
     }

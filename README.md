@@ -32,8 +32,9 @@ InferenceTask ──► TierPlanner (pure) ──► Plan ──► InferenceCoo
  tokens, class,    for each tier, in order:         │  reserve every request (same actor turn as the plan)
  data policy,      data policy · reasoning ·         │  await backend.perform(...)   ← only suspension point
  reasoning         eval score · context fit /        │  commit the provider's count, or release
-                   chunking · budget (class, cap,    │  on "limit reached": PCC adopts the report,
-                   "Never") · cool-down · consent    │     external cools down; re-plan (bounded)
+                   chunking · budget (class, cap,    │  on "limit reached": PCC adopts a count or
+                   "Never") · cool-down · consent    │     marks the day spent, other tiers cool
+                                                     │     down; re-plan (bounded)
                                                      ▼
                                      completed · needsConsent · deferred · refused · failed · cancelled
 ```
@@ -120,16 +121,16 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **117 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.20.
+- **117 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.21.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 113 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 113 of 113 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Mutation check:** `scripts/mutation-test.py` applies 115 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 115 of 115 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions). CI_RESULT_FOR_RELEASE (replaced at release with the result of the CI run on the released commit, from `gh run view`).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.20")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.21")
 ```
 
 ```swift

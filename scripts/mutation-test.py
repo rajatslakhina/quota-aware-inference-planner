@@ -202,6 +202,8 @@ MUTANTS = [
     ("QuotaLedger.swift", "public var openReservations: Int { reservations.count }", "public var openReservations: Int { 0 }", "open reservations are not reported"),
     ("InferenceCoordinator.swift", "        external.advance(to: now)\n", "", "the app's external cap never resets"),
     ("InferenceCoordinator.swift", "        case .onDevice:\n            coolDown(tier, now: clock())\n", "        case .onDevice:\n            break\n", "an on-device limit-reached is retried on the device"),
+    ("Saturating.swift", "return numerator % denominator == 0 ? quotient : quotient + 1", "return numerator % denominator != 0 ? quotient : quotient + 1", "an exact division rounds up"),
+    ("QuotaLedger.swift", "} else if status.resetDate == resetDate {", "} else if status.resetDate != resetDate {", "an earlier period's report is applied as the same period"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",
