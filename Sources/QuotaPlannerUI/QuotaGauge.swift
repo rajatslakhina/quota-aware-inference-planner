@@ -43,7 +43,7 @@ public struct QuotaGauge: View {
         if snapshot.interactiveReserve > 0 {
             parts.append("last \(snapshot.interactiveReserve) kept for what you ask next")
         }
-        parts.append("resets \(snapshot.resetDate.shortTime)")
+        parts.append("resets \(snapshot.resetDate.shortDayTime)")
         return parts.joined(separator: " · ")
     }
 

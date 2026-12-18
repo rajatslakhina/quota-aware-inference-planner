@@ -80,7 +80,8 @@ public struct QuotaPlannerDashboard: View {
     private let jumpAfterAutoRun: Bool
 
     /// - Parameters:
-    ///   - tasks: the features to offer, one row each, in this order.
+    ///   - tasks: the features to offer, one row each, in this order. Their `id`s must be unique:
+    ///     rows, running state and results are keyed by id.
     ///   - autoRun: task ids to submit one after another the first time the screen appears
     ///     (scripted demos). It does not run again when the view reappears; if the view
     ///     disappears part-way, SwiftUI cancels the run and the remaining ids are not submitted.

@@ -365,6 +365,36 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testRefusalWhoseReportLowersTheAllowanceBelowTheTaskIsARefusalNotAFailure() async {
+        let report = QuotaStatus(used: 0, allowance: 2, resetDate: Fixture.start.addingTimeInterval(Fixture.day))
+        let cloud = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(report))])
+        let coordinator = makeCoordinator(reserve: 0, privateCloud: cloud)
+        let contract = Fixture.task("c", Fixture.longDocument, input: 50_000, policy: .appleOnly)
+        let result = await coordinator.submit(contract)
+        XCTAssertEqual(result, .refused(.exceedsDailyAllowance(needed: 3, allowance: 2)))
+    }
+
+    func testOnlyTierFailingAndThenRefusedIsReportedAsTheFailure() async {
+        // Only the external API can fit this task. While its call is in flight the user switches
+        // consent to "Never"; the call then fails. The re-plan finds no eligible tier, and the
+        // caller is told about the failure rather than a policy refusal.
+        let external = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "down")))])
+        let coordinator = makeCoordinator(external: external)
+        await coordinator.setConsent(.granted)
+        let big = Fixture.task("b", Fixture.longDocument, input: 100_000, output: 20_000)
+        let pending = Task { await coordinator.submit(big) }
+        var spins = 0
+        while await external.calls == 0, spins < 100_000 { spins += 1; await Task.yield() }
+        guard await external.calls == 1 else {
+            let early = await pending.value
+            return XCTFail("the external API was never called: \(early)")
+        }
+        await coordinator.setConsent(.denied)
+        await external.release()
+        let result = await pending.value
+        XCTAssertEqual(result, .failed(.backendError(on: .externalAPI, description: "down")))
+    }
+
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
         // The request is made in one period; while it is in flight the clock jumps to the reset
         // and the ledger moves to the new day. The provider then says "limit reached" (no count):

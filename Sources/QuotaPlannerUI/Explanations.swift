@@ -108,4 +108,6 @@ extension String {
 
 extension Date {
     var shortTime: String { formatted(date: .omitted, time: .shortened) }
+    /// Weekday and time ("Sat, 12:00 AM"), so a reset that has happened is visible on screen.
+    var shortDayTime: String { formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
 }

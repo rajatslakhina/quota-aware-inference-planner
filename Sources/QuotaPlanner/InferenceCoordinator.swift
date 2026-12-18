@@ -315,8 +315,10 @@ public actor InferenceCoordinator {
     /// Refusals that, right after failed attempts, mean "the tiers that could take it all failed".
     private static func followsFailures(_ reason: RefusalReason) -> Bool {
         switch reason {
-        case .noEligibleTier, .temporarilyUnavailable: true
-        case .quotaInsufficient, .exceedsDailyAllowance: false
+        case .noEligibleTier: true
+        case .temporarilyUnavailable: true
+        case .quotaInsufficient: false
+        case .exceedsDailyAllowance: false
         }
     }
 
