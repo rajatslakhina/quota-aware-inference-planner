@@ -172,6 +172,15 @@ final class TierPlannerTests: XCTestCase {
         XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: until)))
     }
 
+    func testInteractiveTaskIsToldTheEarliestRecoveryWhenSeveralTiersAreCoolingDown() {
+        let soon = Fixture.start.addingTimeInterval(30)
+        let later = Fixture.start.addingTimeInterval(90)
+        let task = Fixture.task("t", Fixture.research, input: 300)
+        let plan = planner.plan(task, context: Fixture.context(consent: .granted,
+                                                               unavailable: [.privateCloud: later, .externalAPI: soon]))
+        XCTAssertEqual(plan.decision, .refuse(.temporarilyUnavailable(until: soon)))
+    }
+
     func testCoolDownIsReportedOnlyForATierThatWouldOtherwiseBeEligible() {
         // On device fails the quality bar for the contract; its cool-down must not make the task wait.
         let until = Fixture.start.addingTimeInterval(30)

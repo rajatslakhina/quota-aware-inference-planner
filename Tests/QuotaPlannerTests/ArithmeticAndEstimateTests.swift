@@ -19,12 +19,15 @@ final class SaturatingTests: XCTestCase {
         XCTAssertEqual(Saturating.multiply(Int.min, 2), Int.min)
         XCTAssertEqual(Saturating.multiply(Int.min, -1), Int.max)
         XCTAssertEqual(Saturating.multiply(-3, 4), -12)
+        XCTAssertEqual(Saturating.multiply(Int.max, -2), Int.min)
     }
 
     func testCeilDivideRoundsUpAndRefusesNonPositiveDenominators() {
         XCTAssertEqual(Saturating.ceilDivide(10, by: 5), 2)
         XCTAssertEqual(Saturating.ceilDivide(11, by: 5), 3)
         XCTAssertEqual(Saturating.ceilDivide(0, by: 5), 0)
+        XCTAssertEqual(Saturating.ceilDivide(1, by: 3), 1)
+        XCTAssertEqual(Saturating.ceilDivide(5, by: 1), 5)
         XCTAssertEqual(Saturating.ceilDivide(-7, by: 5), 0)
         XCTAssertEqual(Saturating.ceilDivide(Int.max, by: 1), Int.max)
         XCTAssertEqual(Saturating.ceilDivide(Int.max, by: 2), Int.max / 2 + 1)
@@ -77,6 +80,12 @@ final class RequestEstimateTests: XCTestCase {
         let small = TierCapability(contextTokens: 1_000, supportsReasoning: true, supportsChunking: true)
         let task = Fixture.task("t", Fixture.longDocument, input: 2_250, output: 250)
         XCTAssertEqual(TierPlanner.estimate(task, on: small, instructionTokens: 0), RequestEstimate(requests: 4, chunks: 3))
+    }
+
+    func testNegativeInstructionTokensCountAsZero() {
+        let task = Fixture.task("t", Fixture.longDocument, input: 100_000, output: 500)
+        XCTAssertEqual(TierPlanner.estimate(task, on: cloud, instructionTokens: -50_000),
+                       TierPlanner.estimate(task, on: cloud, instructionTokens: 0))
     }
 
     func testExtremeTokenCountsSaturateInsteadOfTrapping() {
