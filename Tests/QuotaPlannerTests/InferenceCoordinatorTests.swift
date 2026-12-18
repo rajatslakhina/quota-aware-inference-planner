@@ -22,7 +22,7 @@ final class InferenceCoordinatorTests: XCTestCase {
     /// backend holds every call open, so all twenty are planned before any finishes. Only the
     /// five that reserved first may run on Private Cloud Compute.
     func testConcurrentSubmissionsNeverSpendMoreThanTheAllowance() async {
-        let cloud = ScriptedBackend(delay: .milliseconds(200))
+        let cloud = ScriptedBackend(delay: .seconds(1))
         let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
         let results = await withTaskGroup(of: SubmissionResult.self) { group in
             for index in 0..<20 {

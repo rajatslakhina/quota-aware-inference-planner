@@ -84,7 +84,7 @@ The decision rules, in the order the planner applies them:
 
 - **66 XCTest tests**, passing locally with a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode).
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
-- **Mutation check:** `scripts/mutation-test.py` applies 32 single-line mutants to the library (dropping the reservation, charging the estimate, ignoring the reserve, off-by-one boundaries, a blind invariant checker, …) and requires the test suite to fail for every one. Locally: 32 of 32 killed.
+- **Mutation check:** `scripts/mutation-test.py` applies 32 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, off-by-one boundaries, a blind invariant checker, …) and requires the test suite to fail for every one. Locally: 32 of 32 killed.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check.
 
 ## Use it
