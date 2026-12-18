@@ -84,7 +84,7 @@ public actor InferenceCoordinator {
     private let clock: @Sendable () -> Date
     private let cooldown: TimeInterval
     private let recordCapacity: Int
-    private var consent: ExternalConsent = .notAsked
+    private var consent: ExternalConsent
     private var unavailableUntil: [InferenceTier: Date] = [:]
     private var nextReservation: UInt64 = 0
     private var nextRecord: UInt64 = 0
@@ -95,6 +95,7 @@ public actor InferenceCoordinator {
     public static let maximumAttempts = InferenceTier.allCases.count + 1
 
     /// - Parameters:
+    ///   - consent: the user's saved answer about paid escalation, restored at launch.
     ///   - cooldown: how long a tier that failed is skipped. Clamped to at least one second.
     ///   - recordCapacity: audit-log length; older records are dropped. Clamped to at least one.
     public init(
@@ -102,6 +103,7 @@ public actor InferenceCoordinator {
         privateCloud: QuotaLedger,
         external: QuotaLedger,
         backends: [InferenceTier: any InferenceBackend],
+        consent: ExternalConsent = .notAsked,
         cooldown: TimeInterval = 60,
         recordCapacity: Int = 50,
         clock: @escaping @Sendable () -> Date = { Date() }
@@ -110,6 +112,7 @@ public actor InferenceCoordinator {
         self.privateCloud = privateCloud
         self.external = external
         self.backends = backends
+        self.consent = consent
         self.cooldown = cooldown.isFinite ? max(1, cooldown) : 60
         self.recordCapacity = max(1, recordCapacity)
         self.clock = clock

@@ -79,6 +79,8 @@ MUTANTS = [
      "a refusal with a count throws away what smaller tasks could still use"),
     ("InferenceCoordinator.swift", "        unavailableUntil[tier] = now.addingTimeInterval(cooldown)\n", "",
      "a failed tier is retried immediately"),
+    ("InferenceCoordinator.swift", "        self.consent = consent\n", "        self.consent = .notAsked\n",
+     "the saved consent is ignored at launch"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if reason == .noEligibleTier, let lastError {",

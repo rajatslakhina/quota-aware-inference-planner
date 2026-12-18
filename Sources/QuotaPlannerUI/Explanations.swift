@@ -39,9 +39,9 @@ public extension DecisionRecord.Outcome {
     var explanation: String {
         switch self {
         case .completed(let tier, let requests):
-            requests == 0 ? "Ran on \(tier) (free)." : "Ran on \(tier), charged \(requests) request\(requests == 1 ? "" : "s")."
+            requests == 0 ? "Ran \(tier.where) (free)." : "Ran \(tier.where), charged \(requests) request\(requests == 1 ? "" : "s")."
         case .fellBack(let tier, let reason): "\(tier) failed (\(reason)); planning again."
-        case .askedConsent(let tier): "Asked for your OK to use \(tier)."
+        case .askedConsent(let tier): "Asked for your OK to use \(tier.name)."
         case .deferred(let until): "Deferred to \(until.shortTime), after the reset."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
@@ -55,13 +55,33 @@ public extension SubmissionResult {
         switch self {
         case .completed(let tier, let outcome):
             outcome.meteredRequests == 0
-                ? "Done on \(tier)."
-                : "Done on \(tier) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
-        case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier)."
+                ? "Done \(tier.where)."
+                : "Done \(tier.where) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
+        case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier.name)."
         case .deferred(let until): "Waiting for the \(until.shortTime) reset."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
         case .failed(let lastError): "Failed: \(lastError)"
+        }
+    }
+}
+
+extension InferenceTier {
+    /// "on device", "on Private Cloud Compute", "on the external API".
+    var `where`: String {
+        switch self {
+        case .onDevice: "on device"
+        case .privateCloud: "on Private Cloud Compute"
+        case .externalAPI: "on the external API"
+        }
+    }
+
+    /// The tier as the object of a sentence: "the external API".
+    var name: String {
+        switch self {
+        case .onDevice: "the on-device model"
+        case .privateCloud: "Private Cloud Compute"
+        case .externalAPI: "the external API"
         }
     }
 }

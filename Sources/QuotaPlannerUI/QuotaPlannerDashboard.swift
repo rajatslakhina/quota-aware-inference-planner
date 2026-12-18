@@ -126,11 +126,39 @@ public struct QuotaPlannerDashboard: View {
         }
     }
 
+    /// The records of the most recent submission: the trailing run of records for one task
+    /// (a fallback produces one record per attempt).
+    private var latestSubmission: [DecisionRecord] {
+        guard let records = model.status?.records, let last = records.last else { return [] }
+        var run: [DecisionRecord] = []
+        for record in records.reversed() {
+            guard record.taskID == last.taskID, run.count < InferenceCoordinator.maximumAttempts else { break }
+            run.insert(record, at: 0)
+        }
+        return run
+    }
+
     @ViewBuilder private var latestSection: some View {
-        if let latest = model.status?.records.last {
+        let submission = latestSubmission
+        if let latest = submission.last {
             Section("Latest decision · \(latest.feature.rawValue)") {
-                Text(latest.outcome.explanation).font(.subheadline)
+                ForEach(submission) { record in
+                    Text(record.outcome.explanation)
+                        .font(record.id == latest.id ? .subheadline : .caption)
+                        .foregroundStyle(record.id == latest.id ? .primary : .secondary)
+                }
                 PlanTraceView(evaluations: latest.evaluations)
+                if case .askedConsent = latest.outcome,
+                   let task = tasks.first(where: { $0.id == latest.taskID }),
+                   !model.running.contains(task.id) {
+                    Button("Allow paid escalation and run") {
+                        Task {
+                            await model.setConsent(.granted)
+                            await model.run(task)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
         }
     }

@@ -163,6 +163,17 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(used, 1, "the new period starts from zero")
     }
 
+    func testConsentPassedAtInitIsUsed() async {
+        let coordinator = InferenceCoordinator(
+            configuration: Fixture.configuration,
+            privateCloud: Fixture.ledger(allowance: 0, reserve: 0), external: Fixture.ledger(allowance: 20, reserve: 0),
+            backends: [.externalAPI: ScriptedBackend()], consent: .granted, clock: { Fixture.start })
+        let result = await coordinator.submit(longDocument)
+        guard case .completed(.externalAPI, _) = result else { return XCTFail("\(result)") }
+        let used = await coordinator.status().external.used
+        XCTAssertEqual(used, 1)
+    }
+
     func testPreviewReservesNothing() async {
         let coordinator = makeCoordinator()
         let plan = await coordinator.preview(longDocument)
