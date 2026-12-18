@@ -251,7 +251,8 @@ public struct TierPlanner: Sendable {
             let available = quota.available(for: task.taskClass)
             guard estimate.requests <= available else {
                 notes.quotaShortfall = estimate.requests
-                if task.taskClass == .background, estimate.requests <= quota.headroom {
+                // Within headroom but over this class's share: only background work, held back by the reserve.
+                if estimate.requests <= quota.headroom {
                     return .skipped(.interactiveReserve(needed: estimate.requests, available: available))
                 }
                 return .skipped(.quotaInsufficient(needed: estimate.requests, available: available))

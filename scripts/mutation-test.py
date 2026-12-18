@@ -4,7 +4,8 @@ to fail for every mutant. Run from the package root: python3 scripts/mutation-te
 
 Each mutant is applied to a scratch copy of the package, so the working tree is never modified.
 Each mutant must compile; a mutant that does not compile is reported as a setup error, not
-counted as killed. Exit status is non-zero if any mutant survives or fails to compile.
+counted as killed. Exit status is non-zero if any mutant survives, fails to compile, or is
+killed only by the timeout or memory limit.
 
 A test run is stopped when it passes TEST_TIMEOUT seconds or its processes together use more than
 MUTATION_MEM_LIMIT_GB of memory (default 6), so a mutant that hangs or grows without bound cannot
@@ -118,7 +119,7 @@ MUTANTS = [
      "a contradicting refusal that moves the period is retried"),
     ("TierPlanner.swift", "guard estimate.requests <= available else {\n                return .skipped(.dailyCapReached",
      "guard estimate.requests < available else {\n                return .skipped(.dailyCapReached", "a cap that exactly covers the task refuses it"),
-    ("QuotaLedger.swift", "if taskClass == .background, amount <= current.headroom {", "if taskClass == .background, amount < current.headroom {",
+    ("QuotaLedger.swift", "            if amount <= current.headroom {", "            if amount < current.headroom {",
      "a background request for exactly the headroom is reported as lack of quota"),
     ("TierPlanner.swift", "guard reduce <= context else { return nil }", "guard reduce < context else { return nil }",
      "a reduce step that exactly fills the context is rejected"),
@@ -138,7 +139,7 @@ MUTANTS = [
      "a reservation for exactly what is available is refused"),
     ("TierPlanner.swift", "guard estimate.requests <= available else {\n                notes.quotaShortfall", "guard estimate.requests < available else {\n                notes.quotaShortfall",
      "PCC refuses a task that exactly fits what is available"),
-    ("TierPlanner.swift", "if task.taskClass == .background, estimate.requests <= quota.headroom {", "if task.taskClass == .background, estimate.requests < quota.headroom {",
+    ("TierPlanner.swift", "                if estimate.requests <= quota.headroom {", "                if estimate.requests < quota.headroom {",
      "background work for exactly the headroom is told quota is insufficient"),
     ("TierPlanner.swift", "            return needed <= ceiling\n", "            return needed < ceiling\n",
      "background work that exactly fits its daily ceiling is refused"),
@@ -212,6 +213,8 @@ MUTANTS = [
     ("QuotaLedger.swift", "guard reservations.removeValue(forKey: id) != nil else { return false }", "guard reservations.removeValue(forKey: id) == nil else { return false }", "commit charges an unknown reservation and refuses a known one"),
     ("QuotaLedger.swift", "        reservations.removeValue(forKey: id) != nil\n", "        reservations.removeValue(forKey: id) == nil\n", "release reports the opposite of what it did"),
     ("InferenceCoordinator.swift", "let sameDay = privateCloud.resetDate == period", "let sameDay = privateCloud.resetDate != period", "a refusal is applied only to a period it was not made in"),
+    ("TierPlanner.swift", "        if tier == .externalAPI, context.consent == .notAsked {", "        if tier != .externalAPI, context.consent == .notAsked {", "consent is asked for the wrong tiers"),
+    ("QuotaLedger.swift", "if taskClass == .background, after.headroom < after.interactiveReserve {", "if taskClass != .background, after.headroom < after.interactiveReserve {", "the invariant check looks for reserve invasion by interactive work"),
     ("InferenceCoordinator.swift", "        if records.count > recordCapacity {", "        if false {",
      "the audit log grows without bound"),
     ("InferenceCoordinator.swift", "                if let lastFailure, Self.followsFailures(reason) {",

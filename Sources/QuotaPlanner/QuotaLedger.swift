@@ -167,7 +167,8 @@ public struct QuotaLedger: QuotaAccounting {
         let current = snapshot
         let available = current.available(for: taskClass)
         guard amount <= available else {
-            if taskClass == .background, amount <= current.headroom {
+            // Within headroom but over this class's share: only background work, held back by the reserve.
+            if amount <= current.headroom {
                 return .refused(.interactiveReserve(available: available))
             }
             return .refused(.insufficient(available: available))
