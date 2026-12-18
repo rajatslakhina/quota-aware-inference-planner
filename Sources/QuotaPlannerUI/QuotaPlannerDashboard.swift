@@ -9,6 +9,8 @@ final class DashboardModel {
     private(set) var status: CoordinatorStatus?
     private(set) var running: Set<String> = []
     private(set) var results: [String: SubmissionResult] = [:]
+    /// `autoRun` runs once per model, not on every appearance of the view.
+    var didAutoRun = false
 
     init(coordinator: InferenceCoordinator) { self.coordinator = coordinator }
 
@@ -54,20 +56,24 @@ public struct QuotaPlannerDashboard: View {
     private let tasks: [InferenceTask]
     private let autoRun: [String]
     private let onJumpToReset: (@MainActor () async -> Date)?
+    private let jumpAfterAutoRun: Bool
 
     /// - Parameters:
     ///   - tasks: the features to offer, one row each, in this order.
-    ///   - autoRun: task ids to submit one after another when the screen appears (scripted demos).
+    ///   - autoRun: task ids to submit one after another the first time the screen appears
+    ///     (scripted demos). It does not run again when the view reappears.
     ///   - onJumpToReset: if set, a button that asks the host to move its clock to the next reset
     ///     and return the new time; deferred tasks that can now run are then submitted again.
     ///   - onConsentChange: called when the user changes the standing answer, so the host can
     ///     save it and pass it back as `InferenceCoordinator(consent:)` at the next launch.
+    ///   - jumpAfterAutoRun: after `autoRun`, do what the jump button does (scripted demos).
     public init(
         coordinator: InferenceCoordinator,
         tasks: [InferenceTask],
         autoRun: [String] = [],
         onJumpToReset: (@MainActor () async -> Date)? = nil,
-        onConsentChange: (@MainActor (ExternalConsent) -> Void)? = nil
+        onConsentChange: (@MainActor (ExternalConsent) -> Void)? = nil,
+        jumpAfterAutoRun: Bool = false
     ) {
         let model = DashboardModel(coordinator: coordinator)
         model.onConsentChange = onConsentChange
@@ -75,6 +81,7 @@ public struct QuotaPlannerDashboard: View {
         self.tasks = tasks
         self.autoRun = autoRun
         self.onJumpToReset = onJumpToReset
+        self.jumpAfterAutoRun = jumpAfterAutoRun
     }
 
     public var body: some View {
@@ -87,11 +94,23 @@ public struct QuotaPlannerDashboard: View {
         }
         .task {
             await model.refresh()
+            guard !model.didAutoRun else { return }
+            model.didAutoRun = true
             for id in autoRun {
                 guard let task = tasks.first(where: { $0.id == id }) else { continue }
                 await model.run(task)
             }
+            if jumpAfterAutoRun { await jumpToResetAndRetry() }
         }
+    }
+
+    /// The jump button's action: move the host's clock to the next reset, refresh, and
+    /// re-submit deferred tasks that can now run.
+    private func jumpToResetAndRetry() async {
+        guard let onJumpToReset else { return }
+        let now = await onJumpToReset()
+        await model.refresh()
+        await model.retryDeferred(tasks, now: now)
     }
 
     @ViewBuilder private var budgetSection: some View {
@@ -102,13 +121,9 @@ public struct QuotaPlannerDashboard: View {
             } else {
                 ProgressView()
             }
-            if let onJumpToReset {
+            if onJumpToReset != nil {
                 Button("Jump to the next reset and retry deferred work") {
-                    Task {
-                        let now = await onJumpToReset()
-                        await model.refresh()
-                        await model.retryDeferred(tasks, now: now)
-                    }
+                    Task { await jumpToResetAndRetry() }
                 }
             }
         }

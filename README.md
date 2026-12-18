@@ -86,20 +86,21 @@ The decision rules, in the order the planner applies them:
 - **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
 - **A reservation open at the reset is charged to the new period** (conservative: the provider may count it in either).
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
-- **A PCC failure can send interactive work to the paid tier.** If PCC fails for any reason (not only a spent quota), it cools down, and an interactive task with an `.anyProvider` policy moves on to the external API for that period: with a standing "allow" it runs there at once, otherwise the user is asked. `needsConsent` does not say whether PCC was out of quota or only cooling down.
+- **Any tier failure moves interactive work to the next tier for the cool-down.** If the on-device model or PCC fails for any reason (not only a spent quota), that tier cools down and interactive work moves on: from the device to PCC (spending quota), and from PCC to the external API for an `.anyProvider` task (with a standing "allow" it runs there at once, otherwise the user is asked). The planner does not wait for a cheaper tier to recover, and `needsConsent` does not say whether PCC was out of quota or only cooling down.
 - **Cool-down is a fixed interval** (default 60 s), not exponential backoff, and the external cap counts requests, not money.
 
 ## Verification
 
-- **86 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.5.
+- **87 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.6.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 45 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 45 of 45 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
+- **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots.
 - **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. CI results for each commit are on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.5")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.6")
 ```
 
 ```swift

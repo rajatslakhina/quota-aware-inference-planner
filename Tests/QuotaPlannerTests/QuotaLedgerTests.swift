@@ -130,7 +130,7 @@ final class QuotaLedgerTests: XCTestCase {
 
     func testInteractiveReserveIsClampedToTheAllowance() {
         let ledger = Fixture.ledger(allowance: 3, reserve: 10)
-        XCTAssertEqual(ledger.interactiveReserve, 3)
+        XCTAssertEqual(ledger.snapshot.interactiveReserve, 3)
         XCTAssertEqual(ledger.snapshot.available(for: .background), 0)
         XCTAssertEqual(ledger.snapshot.available(for: .interactive), 3)
     }
@@ -141,6 +141,14 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.snapshot.interactiveReserve, 1)
         XCTAssertEqual(ledger.snapshot.available(for: .background), 0)
         XCTAssertEqual(ledger.reserve(1, for: .interactive, id: id1), .reserved)
+    }
+
+    func testReserveTakesEffectWhenAReportRaisesAZeroAllowance() {
+        // The app starts with no known count (allowance 0) and learns the real one later.
+        var ledger = Fixture.ledger(allowance: 0, reserve: 1)
+        ledger.observe(QuotaStatus(used: 0, allowance: 5, resetDate: ledger.resetDate))
+        XCTAssertEqual(ledger.snapshot.interactiveReserve, 1)
+        XCTAssertEqual(ledger.snapshot.available(for: .background), 4)
     }
 
     func testMarkExhaustedSpendsTheRestOfThePeriod() {

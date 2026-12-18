@@ -136,6 +136,8 @@ public struct QuotaLedger: QuotaAccounting {
     public private(set) var allowance: Int
     public private(set) var used: Int = 0
     public private(set) var resetDate: Date
+    /// As configured. Snapshots cap it at the current allowance, so it takes effect again if a
+    /// provider report raises an allowance that started out smaller (even at zero).
     public let interactiveReserve: Int
     private let schedule: ResetSchedule
     private var reservations: [ReservationID: Int] = [:]
@@ -143,7 +145,7 @@ public struct QuotaLedger: QuotaAccounting {
     public init(allowance: Int, interactiveReserve: Int, schedule: ResetSchedule, now: Date) {
         let allowance = max(0, allowance)
         self.allowance = allowance
-        self.interactiveReserve = min(max(0, interactiveReserve), allowance)
+        self.interactiveReserve = max(0, interactiveReserve)
         self.schedule = schedule
         self.resetDate = schedule.nextReset(after: now)
     }

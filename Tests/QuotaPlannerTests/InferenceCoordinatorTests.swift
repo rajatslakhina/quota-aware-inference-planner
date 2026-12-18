@@ -214,8 +214,9 @@ final class InferenceCoordinatorTests: XCTestCase {
     }
 
     func testRefusalFromBeforeTheResetDoesNotSpendTheNewDay() async {
-        // The request was made just before the reset; by the time the provider says "limit
-        // reached" (no count), the ledger has moved to the new day. Only the old day may be spent.
+        // The request is made in one period; while it is in flight the clock jumps to the reset
+        // and the ledger moves to the new day. The provider then says "limit reached" (no count):
+        // only the old day may be marked spent.
         let clock = TestClock(Fixture.start)
         let cloud = ScriptedBackend(steps: [.waitForRelease(then: .fail(BackendFailure.quotaLimitReached(nil)))])
         let coordinator = makeCoordinator(privateCloud: cloud, clock: clock)
