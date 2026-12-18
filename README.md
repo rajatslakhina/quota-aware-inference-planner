@@ -14,7 +14,7 @@ Apple's Private Cloud Compute (PCC) model for third-party apps is metered, and t
 
 QuotaPlanner makes the allowance a budget the app plans around. Before a task starts it is priced (how many requests, on which tier) and routed to the cheapest tier that is allowed and good enough, and the coordinator **never starts a metered task its ledger cannot reserve in full**.
 
-That prevents failures 2 and 3 for this app's own spending, within one launch (or across launches if the app restores the ledger). For failure 1, the last `interactiveReserve` requests are kept for interactive work; size the reserve to your largest interactive task. Quota spent elsewhere on the device, and a backend that charges background work more than it reserved, can still get past these guarantees: see [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters.
+That prevents failures 2 and 3 for this app's own spending, within one launch (or across launches if the app restores the ledger). For failure 1, the last `interactiveReserve` requests are kept for interactive work; size the reserve to your largest interactive task. Quota spent elsewhere on the device, a backend that charges background work more than it reserved, and a task whose real size is larger than the token counts it was priced with can still get past these guarantees: see [Honest limits](#honest-limits). The allowance, reserve, context sizes and quality bars are all parameters.
 
 > **Demo app:** (added after the companion repo is pushed)
 
@@ -107,7 +107,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 **Accounting**
 
 - **A shortfall caused only by in-flight work still waits for the reset.** If a task is short only because other tasks' reservations are open, background work is deferred to the reset and interactive work is refused until then, even if those reservations are released or settle lower seconds later. Re-submit when a running task finishes if that matters.
-- **The adapter does the splitting.** The planner decides how many map requests a task needs; the app's backend adapter splits the input, in slices of at most `TierPlanner.sliceTokens(for:on:instructionTokens:)`, and must make no more than `estimate.requests` metered calls. An adapter that splits differently can spend more than was reserved.
+- **The adapter does the splitting.** The planner decides how many map requests a task needs; the app's backend adapter splits the input, in slices of at most `TierPlanner.sliceTokens(for:on:instructionTokens:)`, and must make no more than `estimate.requests` metered calls. An adapter that splits differently can spend more than was reserved. If the real input needs more slices than `estimate.chunks`, throw instead of making extra calls, then re-submit with corrected token counts.
 - **Token counts are the caller's estimates.** The planner prices what it is told. The ledger charges what the backend reports (`meteredRequests`), so an underestimate shows up as an overcharge after the call; the reservation check itself is never overrun. Headroom never goes negative, but an overcharge by background work can use up the interactive reserve.
 - **One reduce level only.** If the map outputs do not fit one reduce request, the task does not fit that tier.
 - **Failed and cancelled calls are released without charge.** If the provider charged for a failed or cancelled request, the ledger only learns it if the provider reports counts.
@@ -125,7 +125,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 
 ## Verification
 
-- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.27.
+- **120 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.28.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 120 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 120 of 120 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots, and those runs only launch scripted states: no run taps "Allow once", the consent picker or any other button.
@@ -134,7 +134,7 @@ If a tier already failed during the same `submit` call, the interactive cool-dow
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.27")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.28")
 ```
 
 ```swift

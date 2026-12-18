@@ -375,8 +375,10 @@ public actor InferenceCoordinator {
     /// Private Cloud Compute: with a report, adopt its count. The refusal may only mean "not
     /// enough for this task", and smaller tasks can still use what is left. Without one, or if
     /// the report still shows room for the refused task (the provider contradicting itself),
-    /// treat the period as spent so the same tier is not retried in a loop. Either way, only the
-    /// period the request was made in: if the ledger has reset since, the new day is untouched.
+    /// treat the period as spent so the same tier is not retried in a loop. Either way, this
+    /// applies only if the ledger has not reset since the request was made (if it has, the new day
+    /// is untouched). A report that moves the period forward is adopted, and if it contradicts the
+    /// refusal, that later period is the one marked spent.
     ///
     /// External API: a third-party "limit reached" is usually a rate limit rather than the app's
     /// own daily cap, so the tier cools down instead of spending the cap.
