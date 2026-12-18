@@ -31,28 +31,53 @@ public enum BackendFailure: Error, Sendable, Equatable {
     case unavailable
 }
 
+/// Why an attempt on a tier failed. Typed so callers can branch on it; only a backend's own
+/// error is carried as text (its description), because its type is the backend's.
+public enum FailureReason: Sendable, Equatable, CustomStringConvertible {
+    /// The provider refused because the quota is spent.
+    case quotaLimitReached(on: InferenceTier)
+    /// No `InferenceBackend` is configured for the tier the planner chose.
+    case noBackend(for: InferenceTier)
+    /// The backend threw something other than a quota refusal or cancellation.
+    case backendError(on: InferenceTier, description: String)
+    /// The ledger refused a reservation the plan had just admitted (should be unreachable).
+    case reservationRefused(ReservationRefusal)
+    /// The attempt limit was reached without a final plan (should be unreachable).
+    case attemptLimitReached
+
+    public var description: String {
+        switch self {
+        case .quotaLimitReached(let tier): "quota limit reached on \(tier)"
+        case .noBackend(let tier): "no backend configured for \(tier)"
+        case .backendError(let tier, let text): "\(tier) failed: \(text)"
+        case .reservationRefused(let refusal): "reservation refused: \(refusal)"
+        case .attemptLimitReached: "attempt limit reached"
+        }
+    }
+}
+
 public enum SubmissionResult: Sendable, Equatable {
     case completed(tier: InferenceTier, outcome: InferenceOutcome)
     case needsConsent(TierAssignment)
     case deferred(until: Date)
     case refused(RefusalReason)
     case cancelled
-    /// Every tier that could take the task failed (each is then cooling down). Carries the last
-    /// error's description.
-    case failed(lastError: String)
+    /// Every tier that could take the task failed (each is then cooling down). Carries the
+    /// last failure.
+    case failed(FailureReason)
 }
 
 /// One line of the audit log: what was planned and what happened.
 public struct DecisionRecord: Sendable, Equatable, Identifiable {
     public enum Outcome: Sendable, Equatable {
         case completed(tier: InferenceTier, meteredRequests: Int)
-        /// The tier was tried and failed; the coordinator planned again.
-        case fellBack(from: InferenceTier, reason: String)
+        /// A tier was tried and failed; the coordinator planned again.
+        case fellBack(FailureReason)
         case askedConsent(tier: InferenceTier)
         case deferred(until: Date)
         case refused(RefusalReason)
         case cancelled
-        case failed(lastError: String)
+        case failed(FailureReason)
     }
 
     public let id: UInt64
@@ -63,6 +88,17 @@ public struct DecisionRecord: Sendable, Equatable, Identifiable {
     public let at: Date
     public let evaluations: [TierEvaluation]
     public let outcome: Outcome
+
+    public init(id: UInt64, submissionID: UInt64, taskID: String, feature: FeatureID, at: Date,
+                evaluations: [TierEvaluation], outcome: Outcome) {
+        self.id = id
+        self.submissionID = submissionID
+        self.taskID = taskID
+        self.feature = feature
+        self.at = at
+        self.evaluations = evaluations
+        self.outcome = outcome
+    }
 }
 
 /// A read-only view of the coordinator for UIs and tests.
@@ -74,6 +110,15 @@ public struct CoordinatorStatus: Sendable, Equatable {
     public let unavailableUntil: [InferenceTier: Date]
     /// Oldest first, at most `recordCapacity` entries.
     public let records: [DecisionRecord]
+
+    public init(privateCloud: QuotaSnapshot, external: QuotaSnapshot, consent: ExternalConsent,
+                unavailableUntil: [InferenceTier: Date], records: [DecisionRecord]) {
+        self.privateCloud = privateCloud
+        self.external = external
+        self.consent = consent
+        self.unavailableUntil = unavailableUntil
+        self.records = records
+    }
 
     /// The records of the most recent `submit` call, oldest first (empty if there are none).
     public var latestSubmission: [DecisionRecord] {
@@ -168,7 +213,7 @@ public actor InferenceCoordinator {
     public func submit(_ task: InferenceTask, allowExternalOnce: Bool = false) async -> SubmissionResult {
         nextSubmission &+= 1
         let submission = nextSubmission
-        var lastError: String?
+        var lastFailure: FailureReason?
         for _ in 0..<Self.maximumAttempts {
             if Task.isCancelled {
                 record(task, submission, evaluations: [], .cancelled)
@@ -189,11 +234,11 @@ public actor InferenceCoordinator {
                 record(task, submission, evaluations: plan.evaluations, .deferred(until: date))
                 return .deferred(until: date)
             case .refuse(let reason):
-                if let lastError, Self.followsFailures(reason) {
+                if let lastFailure, Self.followsFailures(reason) {
                     // Every tier that could take it has just failed: report the failure, not a
                     // policy refusal.
-                    record(task, submission, evaluations: plan.evaluations, .failed(lastError: lastError))
-                    return .failed(lastError: lastError)
+                    record(task, submission, evaluations: plan.evaluations, .failed(lastFailure))
+                    return .failed(lastFailure)
                 }
                 record(task, submission, evaluations: plan.evaluations, .refused(reason))
                 return .refused(reason)
@@ -208,17 +253,15 @@ public actor InferenceCoordinator {
             case .refused(let refusal):
                 // Unreachable while plan and reserve read the same ledger in one turn; kept so a
                 // future change that breaks that cannot overspend silently.
-                let message = "reservation refused: \(refusal)"
-                record(task, submission, evaluations: plan.evaluations, .failed(lastError: message))
-                return .failed(lastError: message)
+                record(task, submission, evaluations: plan.evaluations, .failed(.reservationRefused(refusal)))
+                return .failed(.reservationRefused(refusal))
             }
 
             guard let backend = backends[assignment.tier] else {
                 settle(assignment.tier, reservation, charging: nil)
                 coolDown(assignment.tier, now: now)
-                lastError = "no backend configured for \(assignment.tier)"
-                record(task, submission, evaluations: plan.evaluations,
-                       .fellBack(from: assignment.tier, reason: "no backend"))
+                lastFailure = .noBackend(for: assignment.tier)
+                record(task, submission, evaluations: plan.evaluations, .fellBack(.noBackend(for: assignment.tier)))
                 continue
             }
 
@@ -243,9 +286,8 @@ public actor InferenceCoordinator {
                 advanceLedgers(to: clock())
                 quotaRefused(assignment.tier, reported: status, needed: assignment.estimate.requests,
                              reservedIn: reservedPeriod)
-                lastError = "quota limit reached on \(assignment.tier)"
-                record(task, submission, evaluations: plan.evaluations,
-                       .fellBack(from: assignment.tier, reason: "provider reported quota limit reached"))
+                lastFailure = .quotaLimitReached(on: assignment.tier)
+                record(task, submission, evaluations: plan.evaluations, .fellBack(.quotaLimitReached(on: assignment.tier)))
             } catch {
                 settle(assignment.tier, reservation, charging: nil)
                 if Task.isCancelled {
@@ -255,14 +297,14 @@ public actor InferenceCoordinator {
                     return .cancelled
                 }
                 coolDown(assignment.tier, now: clock())
-                lastError = String(describing: error)
-                record(task, submission, evaluations: plan.evaluations,
-                       .fellBack(from: assignment.tier, reason: String(describing: error)))
+                let failure = FailureReason.backendError(on: assignment.tier, description: String(describing: error))
+                lastFailure = failure
+                record(task, submission, evaluations: plan.evaluations, .fellBack(failure))
             }
         }
-        let message = lastError ?? "attempt limit reached"
-        record(task, submission, evaluations: [], .failed(lastError: message))
-        return .failed(lastError: message)
+        let failure = lastFailure ?? .attemptLimitReached
+        record(task, submission, evaluations: [], .failed(failure))
+        return .failed(failure)
     }
 
     // MARK: - Ledger plumbing (actor-isolated, synchronous)

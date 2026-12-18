@@ -166,6 +166,15 @@ final class QuotaLedgerTests: XCTestCase {
         XCTAssertEqual(schedule.nextReset(after: justBefore), Date(timeIntervalSince1970: 1_799_087_400))
     }
 
+    func testDailyMidnightScheduleWorksWestOfUTC() throws {
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let schedule = ResetSchedule.dailyMidnight(in: losAngeles)
+        // 2027-01-05 07:59:59 UTC is 23:59:59 on 4 Jan in Los Angeles (PST, UTC-8); midnight there
+        // is 08:00:00 UTC.
+        let justBefore = Date(timeIntervalSince1970: 1_799_135_999)
+        XCTAssertEqual(schedule.nextReset(after: justBefore), Date(timeIntervalSince1970: 1_799_136_000))
+    }
+
     func testScheduleThatAnswersInThePastFallsBackToOneDay() {
         let broken = ResetSchedule { $0.addingTimeInterval(-10) }
         XCTAssertEqual(broken.nextReset(after: Fixture.start), Fixture.start.addingTimeInterval(Fixture.day))

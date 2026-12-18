@@ -74,7 +74,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(status.privateCloud.headroom, 0)
         XCTAssertEqual(status.privateCloud.reserved, 0)
         guard status.records.count == 2 else { return XCTFail("expected 2 records, got \(status.records.count)") }
-        XCTAssertEqual(status.records[0].outcome, .fellBack(from: .privateCloud, reason: "provider reported quota limit reached"))
+        XCTAssertEqual(status.records[0].outcome, .fellBack(.quotaLimitReached(on: .privateCloud)))
         XCTAssertEqual(status.records[1].outcome, .askedConsent(tier: .externalAPI))
     }
 
@@ -214,7 +214,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let records = await coordinator.status().records
         XCTAssertEqual(records.last?.evaluations.count, 3,
                        "the submission ended on a fresh plan that saw all three tiers cooling, not on the attempt limit")
-        XCTAssertEqual(result, .failed(lastError: "down"))
+        XCTAssertEqual(result, .failed(.backendError(on: .externalAPI, description: "down")))
         let status = await coordinator.status()
         XCTAssertEqual(status.privateCloud.reserved, 0)
         XCTAssertEqual(status.external.reserved, 0)
@@ -321,7 +321,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let external = ScriptedBackend(steps: [.fail(BackendFailure.quotaLimitReached(nil))])
         let coordinator = makeCoordinator(allowance: 0, reserve: 0, external: external)
         let result = await coordinator.submit(longDocument, allowExternalOnce: true)
-        XCTAssertEqual(result, .failed(lastError: "quota limit reached on External API"),
+        XCTAssertEqual(result, .failed(.quotaLimitReached(on: .externalAPI)),
                        "the user is told the external API failed, not that PCC is out until midnight")
         let status = await coordinator.status()
         XCTAssertEqual(status.external.used, 0, "a third-party rate limit must not burn the app's daily cap")
@@ -366,7 +366,7 @@ final class InferenceCoordinatorTests: XCTestCase {
         let status = await coordinator.status()
         XCTAssertEqual(status.privateCloud.reserved, 0)
         XCTAssertEqual(status.privateCloud.used, 0)
-        XCTAssertEqual(status.records.first?.outcome, .fellBack(from: .privateCloud, reason: "no backend"))
+        XCTAssertEqual(status.records.first?.outcome, .fellBack(.noBackend(for: .privateCloud)))
     }
 
     func testMissingBackendFallsBackToTheNextTier() async {

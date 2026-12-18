@@ -73,6 +73,14 @@ The decision rules, in the order the planner applies them:
 
 **The planner is a pure function.** No clock, no I/O: every decision in the tests is a table lookup with no mocks. State lives in the actor.
 
+## Questions you'll ask
+
+- **Isn't this just a rate limiter?** No. A rate limiter spaces requests out over seconds; this is a daily budget shared by features of different value, where the question is *which* task gets a scarce request, whether a multi-request task can finish at all, and when to stop and ask before spending money or sending data elsewhere.
+- **Does it work with other providers or models?** Yes. The tiers are on device, a metered cloud and a paid external API; each is an `InferenceBackend` the app writes, so the external tier can be any third-party API and the on-device tier any local model. The quota numbers are configuration.
+- **Has it run against Apple's real PCC or a real third-party API?** No. The tests and the demo use simulated backends; the README's limits say what an adapter for Apple's framework must do. It has not been exercised on a device with a real quota.
+- **What does it cost at runtime?** Planning is a pure function over three tiers with no I/O; the coordinator adds one actor hop per submission. The work you write is one backend adapter per tier and the eval scores per feature.
+- **How do I add it?** See [Use it](#use-it) below.
+
 ## Honest limits
 
 - **This library calls no model.** It does not import FoundationModels or any third-party SDK. The app writes one `InferenceBackend` adapter per tier; the PCC numbers above come from a beta-period analysis and may change. The demo uses simulated backends.
@@ -93,7 +101,7 @@ The decision rules, in the order the planner applies them:
 
 ## Verification
 
-- **91 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.8.
+- **92 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.9.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 49 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 49 of 49 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots.
@@ -102,7 +110,7 @@ The decision rules, in the order the planner applies them:
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.8")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.9")
 ```
 
 ```swift

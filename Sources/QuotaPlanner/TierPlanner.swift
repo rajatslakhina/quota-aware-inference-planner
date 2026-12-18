@@ -7,12 +7,22 @@ public struct RequestEstimate: Sendable, Equatable {
     public let requests: Int
     /// Map requests (1 for a single pass).
     public let chunks: Int
+
+    public init(requests: Int, chunks: Int) {
+        self.requests = requests
+        self.chunks = chunks
+    }
 }
 
 /// The tier a task will run on and what it is expected to cost there.
 public struct TierAssignment: Sendable, Equatable {
     public let tier: InferenceTier
     public let estimate: RequestEstimate
+
+    public init(tier: InferenceTier, estimate: RequestEstimate) {
+        self.tier = tier
+        self.estimate = estimate
+    }
 }
 
 /// Why the planner passed over a tier. Every skipped tier carries one, so the UI and the audit
@@ -46,6 +56,11 @@ public struct TierEvaluation: Sendable, Equatable {
 
     public let tier: InferenceTier
     public let outcome: Outcome
+
+    public init(tier: InferenceTier, outcome: Outcome) {
+        self.tier = tier
+        self.outcome = outcome
+    }
 }
 
 public enum RefusalReason: Sendable, Equatable {
@@ -75,6 +90,11 @@ public struct Plan: Sendable, Equatable {
     /// One entry per tier the planner looked at, in order. Tiers after the selected one are not
     /// evaluated.
     public let evaluations: [TierEvaluation]
+
+    public init(decision: PlanDecision, evaluations: [TierEvaluation]) {
+        self.decision = decision
+        self.evaluations = evaluations
+    }
 }
 
 public enum ExternalConsent: Sendable, Hashable {

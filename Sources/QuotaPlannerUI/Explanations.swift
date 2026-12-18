@@ -44,12 +44,24 @@ public extension DecisionRecord.Outcome {
         switch self {
         case .completed(let tier, let requests):
             requests == 0 ? "Ran \(tier.where) (free)." : "Ran \(tier.where), charged \(requests) request\(requests == 1 ? "" : "s")."
-        case .fellBack(let tier, let reason): "\(tier) failed (\(reason)); planning again."
+        case .fellBack(let failure): "\(failure.explanation); planning again."
         case .askedConsent(let tier): "Asked for your OK to use \(tier.name)."
         case .deferred(let until): "Deferred: can run at \(until.shortTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
-        case .failed(let lastError): "Failed: \(lastError)"
+        case .failed(let failure): "Failed: \(failure.explanation)."
+        }
+    }
+}
+
+public extension FailureReason {
+    var explanation: String {
+        switch self {
+        case .quotaLimitReached(let tier): "\(tier.name.capitalizedFirst) refused: quota limit reached"
+        case .noBackend(let tier): "No backend is set up for \(tier.name)"
+        case .backendError(let tier, let text): "\(tier.name.capitalizedFirst) failed (\(text))"
+        case .reservationRefused: "The budget refused a reservation it had just admitted"
+        case .attemptLimitReached: "Gave up after the attempt limit"
         }
     }
 }
@@ -65,7 +77,7 @@ public extension SubmissionResult {
         case .deferred(let until): "Deferred: can run at \(until.shortTime)."
         case .refused(let reason): reason.explanation
         case .cancelled: "Cancelled."
-        case .failed(let lastError): "Failed: \(lastError)"
+        case .failed(let failure): "Failed: \(failure.explanation)."
         }
     }
 }
@@ -88,6 +100,10 @@ extension InferenceTier {
         case .externalAPI: "the external API"
         }
     }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension Date {
