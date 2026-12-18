@@ -101,8 +101,9 @@ public struct ResetSchedule: Sendable {
         return candidate > date ? candidate : date.addingTimeInterval(86_400)
     }
 
-    /// Local midnight in `timeZone`. Use the provider's reported reset date when it has one: the
-    /// ledger adopts it on the next `observe`.
+    /// Local midnight in `timeZone`, captured when the schedule is made. Periods are matched by
+    /// exact reset date, so this must produce the same date the provider reports: a report whose
+    /// reset date is later is adopted as a new period, and one whose date is earlier is ignored.
     public static func dailyMidnight(in timeZone: TimeZone) -> ResetSchedule {
         let calendar: Calendar = {
             var calendar = Calendar(identifier: .gregorian)
@@ -188,6 +189,8 @@ public struct QuotaLedger: QuotaAccounting {
 
     /// Reconciles with the provider's count. The allowance is adopted too (it can rise with a
     /// storage-plan upgrade or fall); the interactive reserve is capped at it in every snapshot.
+    ///
+    /// Periods are identified by their exact reset date (see `ResetSchedule`).
     ///
     /// - A report for a later period than ours: the provider has reset; adopt its period and count.
     /// - A report for our period: take the larger count. Our count may be ahead (charges the

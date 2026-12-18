@@ -61,7 +61,8 @@ public struct QuotaPlannerDashboard: View {
     /// - Parameters:
     ///   - tasks: the features to offer, one row each, in this order.
     ///   - autoRun: task ids to submit one after another the first time the screen appears
-    ///     (scripted demos). It does not run again when the view reappears.
+    ///     (scripted demos). It does not run again when the view reappears; if the view
+    ///     disappears part-way, SwiftUI cancels the run and the remaining ids are not submitted.
     ///   - onJumpToReset: if set, a button that asks the host to move its clock to the next reset
     ///     and return the new time; deferred tasks that can now run are then submitted again.
     ///   - onConsentChange: called when the user changes the standing answer, so the host can

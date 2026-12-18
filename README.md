@@ -65,7 +65,7 @@ The decision rules, in the order the planner applies them:
 
 **An interactive reserve, not a priority queue.** The budget is per day, not per second, so there is nothing to queue for: what matters is that background work cannot spend the last requests. A floor is one comparison and easy to test. Rejected: weighted fair queueing, which solves a throughput problem this budget does not have.
 
-**The provider's count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone.
+**The higher count wins.** The ledger's count is an estimate between reports. A report for the current period can only raise the count (another process may have spent quota; a lagging report must not refund it), a report for a later period is adopted whole, and one for an earlier period is ignored. When PCC refuses with a count, the ledger raises its count to the provider's, so a smaller task can still use what is left. When it refuses without one (Apple's framework reports none), or with a count that contradicts the refusal, the period is marked spent so the same tier is not retried in a loop. A "limit reached" from the external API is treated as a rate limit: the tier cools down and the app's daily cap is left alone.
 
 **Cheapest passing tier, not best tier.** If the on-device score clears the bar, the task runs on device even when PCC scores higher. Raising a feature's bar is how a team says "this one deserves the cloud". Rejected: always taking the best score, which spends quota on tasks the device already does well enough.
 
@@ -84,6 +84,8 @@ The decision rules, in the order the planner applies them:
 - **The ledger lives in memory, in one process.** It does not persist across launches, so after a relaunch the count starts at zero and the interactive reserve is not guaranteed until a provider report or refusal arrives. Persist `used` and `resetDate` if that matters, or feed a report at launch with `observe(_:for:)` if your provider offers one.
 - **A failed call is released, not charged.** If the provider charged for a failed request, the ledger only learns it if the provider reports counts.
 - **No call timeout.** A backend that never returns holds its reservation until it does (reservations also survive the reset). Backends should bound their own call time and honour cancellation.
+- **Periods are matched by exact reset date.** The app's `ResetSchedule` must produce the date the provider reports (`dailyMidnight` captures the time zone when it is made). A report whose reset date differs is treated as another period: a later one is adopted, which can lower the count; an earlier one is ignored.
+- **Concurrent tasks can be counted twice until the reset.** A report that arrives while other metered tasks are in flight may already include their requests, and those tasks are charged again when they commit. The error is conservative (fewer admissions, never more), and it cannot happen with a provider that reports no counts, as Apple's does not.
 - **A reservation open at the reset is charged to the new period** (conservative: the provider may count it in either).
 - **No scheduler.** A deferred task comes back with the time it can run; re-submitting it then (for example from `BGTaskScheduler`) is the app's job.
 - **Any tier failure moves interactive work to the next tier for the cool-down.** If the on-device model or PCC fails for any reason (not only a spent quota), that tier cools down and interactive work moves on: from the device to PCC (spending quota), and from PCC to the external API for an `.anyProvider` task (with a standing "allow" it runs there at once, otherwise the user is asked). The planner does not wait for a cheaper tier to recover, and `needsConsent` does not say whether PCC was out of quota or only cooling down.
@@ -91,16 +93,16 @@ The decision rules, in the order the planner applies them:
 
 ## Verification
 
-- **87 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.6.
+- **87 XCTest tests**, passing locally from a clean build (`rm -rf .build`, then `swift build -Xswiftc -warnings-as-errors` and `swift test -Xswiftc -warnings-as-errors`, Xcode 27.3 / Swift 6.4.4, Swift 6 language mode) on the commit tagged v1.0.7.
 - **Property tests:** 200 seeded runs × 150 random reserve / commit / release / observe / advance operations against `QuotaLedger` find no invariant violation. The random provider reports cover the current, an earlier and a later period, with raised and lowered allowances. The same harness, run against three deliberately broken ledgers (one ignores in-flight reservations, one has no interactive reserve, one refuses everything), must find the violation each was built to have.
 - **Mutation check:** `scripts/mutation-test.py` applies 45 mutants to the library, one at a time (dropping the reservation, charging the estimate, ignoring the reserve, applying a stale refusal to the new day, a blind invariant checker, off-by-one boundaries, …) and requires the test suite to fail for every one: 45 of 45 killed locally on the same commit. It reports which mutants were killed, not which test killed each.
 - **Not unit-tested:** `QuotaPlannerUI` (the SwiftUI views and their text). It is exercised only by the demo app's Simulator runs and screenshots.
-- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. CI results for each commit are on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions).
+- **CI** (`.github/workflows/ci.yml`, `macos-26`): build and test with warnings as errors; build both modules for the iOS Simulator; run the mutation check. Runs are listed on the [Actions tab](https://github.com/rajatslakhina/quota-aware-inference-planner/actions); when this was written, none had yet completed all three jobs (earlier runs were cancelled when a newer commit superseded them).
 
 ## Use it
 
 ```swift
-.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.6")
+.package(url: "https://github.com/rajatslakhina/quota-aware-inference-planner.git", from: "1.0.7")
 ```
 
 ```swift
