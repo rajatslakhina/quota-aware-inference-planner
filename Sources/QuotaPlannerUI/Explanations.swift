@@ -13,7 +13,7 @@ public extension SkipReason {
             "Eval score \(score.formatted(.number.precision(.fractionLength(2)))) is below the \(threshold.formatted(.number.precision(.fractionLength(2)))) bar."
         case .unevaluated: "No eval score for this feature here, so it is not trusted."
         case .contextTooLarge(let needed, let limit): "Needs \(needed.formatted()) tokens; holds \(limit.formatted())."
-        case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud \(needed.requestsWord); \(available) left today."
+        case .quotaInsufficient(let needed, let available): "Needs \(needed) cloud \(needed.requestsWord); \(available) available to this task today."
         case .interactiveReserve(let needed, let available):
             "Needs \(needed) cloud \(needed.requestsWord); background work may use \(available). The rest is kept for what you ask next."
         case .taskClassNotAllowed: "This kind of task may not use the paid tier."
@@ -29,11 +29,11 @@ public extension RefusalReason {
         switch self {
         case .quotaInsufficient(let needed, let available, let resetDate):
             available == 0
-                ? "No cloud requests are free today (used or in flight). More at \(resetDate.shortTime)."
-                : "Needs \(needed) cloud \(needed.requestsWord); only \(available) left today. More at \(resetDate.shortTime)."
+                ? "No cloud requests are available to this task today (used, in flight or kept for what you ask next). More at \(resetDate.shortTime)."
+                : "Needs \(needed) cloud \(needed.requestsWord); only \(available) available to this task today. More at \(resetDate.shortTime)."
         case .temporarilyUnavailable(let until): "The tiers that could run this are recovering from a failure until \(until.shortTime)."
         case .exceedsDailyAllowance(let needed, let allowance):
-            "Needs \(needed) cloud \(needed.requestsWord); at most \(allowance) are available in a day at the current allowance."
+            "Needs \(needed) cloud \(needed.requestsWord); at most \(allowance) are available to this kind of task in a day at the current allowance."
         case .noEligibleTier: "No tier can run this task."
         }
     }
