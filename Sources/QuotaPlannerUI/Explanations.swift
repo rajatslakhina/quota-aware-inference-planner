@@ -69,10 +69,9 @@ public extension FailureReason {
 public extension SubmissionResult {
     var explanation: String {
         switch self {
-        case .completed(let tier, let outcome):
-            outcome.meteredRequests == 0
-                ? "Done \(tier.where)."
-                : "Done \(tier.where) · \(outcome.meteredRequests) request\(outcome.meteredRequests == 1 ? "" : "s")"
+        // What was charged is in the audit record (DecisionRecord.Outcome), which applies the
+        // paid cap's floor; the adapter's own count here could understate it.
+        case .completed(let tier, _): "Done \(tier.where)."
         case .needsConsent(let assignment): "Needs your OK to use \(assignment.tier.name)."
         case .deferred(let until): "Deferred: can run from \(until.shortDayTime)."
         case .refused(let reason): reason.explanation

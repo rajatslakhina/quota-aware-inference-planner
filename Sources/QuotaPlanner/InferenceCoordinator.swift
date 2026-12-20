@@ -12,7 +12,9 @@ public protocol InferenceBackend: Sendable {
 /// What a backend reports back.
 public struct InferenceOutcome: Sendable, Equatable {
     public let output: String
-    /// Requests the provider says it charged. The ledger charges this, not the estimate.
+    /// Requests the provider says it charged. The Private Cloud Compute ledger charges this; the
+    /// external API's cap charges the larger of this and the reservation. A PCC adapter must set it
+    /// to the number of metered calls it made: Apple sends no count, and 0 refunds the reservation.
     public let meteredRequests: Int
     /// The provider's quota report, if the response carried one.
     public let quotaStatus: QuotaStatus?
@@ -72,6 +74,8 @@ public enum SubmissionResult: Sendable, Equatable {
 /// One line of the audit log: what was planned and what happened.
 public struct DecisionRecord: Sendable, Equatable, Identifiable {
     public enum Outcome: Sendable, Equatable {
+        /// `meteredRequests` is what the ledger charged: the provider's count on Private Cloud
+        /// Compute, and never less than the reservation on the external API.
         case completed(tier: InferenceTier, meteredRequests: Int)
         /// A tier was tried and failed; the coordinator planned again.
         case fellBack(FailureReason)
@@ -286,13 +290,13 @@ public actor InferenceCoordinator {
                     providerReported(status, for: assignment.tier)
                 }
                 record(task, submission, evaluations: plan.evaluations,
-                       .completed(tier: assignment.tier, meteredRequests: outcome.meteredRequests))
+                       .completed(tier: assignment.tier, meteredRequests: charge))
                 return .completed(tier: assignment.tier, outcome: outcome)
             } catch is CancellationError where Task.isCancelled {
                 // Only the caller's own cancellation counts as cancelled. A backend that throws
                 // CancellationError on its own (for example after racing its call against a
                 // timer) falls through to the tier-failure path below.
-                settle(assignment.tier, reservation, charging: nil)
+                settleUnfinished(assignment, reservation)
                 record(task, submission, evaluations: plan.evaluations, .cancelled)
                 return .cancelled
             } catch BackendFailure.quotaLimitReached(let status) {
@@ -303,7 +307,7 @@ public actor InferenceCoordinator {
                 lastFailure = .quotaLimitReached(on: assignment.tier)
                 record(task, submission, evaluations: plan.evaluations, .fellBack(.quotaLimitReached(on: assignment.tier)))
             } catch {
-                settle(assignment.tier, reservation, charging: nil)
+                settleUnfinished(assignment, reservation)
                 if Task.isCancelled {
                     // A backend that reports cancellation with its own error type (for example
                     // URLError.cancelled) has not shown that the tier is unhealthy.
@@ -371,6 +375,16 @@ public actor InferenceCoordinator {
     }
 
     /// Commits `charging` requests, or releases the reservation when `charging` is nil.
+    /// Settles a call that failed or was cancelled after it was sent. Private Cloud Compute: the
+    /// reservation is released (if Apple billed it, its own count catches up). External API: the
+    /// reservation is charged, because the provider may have billed the call and its counts are
+    /// ignored for the app's cap, so nothing else would ever count it. A quota refusal is not
+    /// settled here: it means the provider did not run the call.
+    private func settleUnfinished(_ assignment: TierAssignment, _ id: ReservationID) {
+        let charge: Int? = assignment.tier == .externalAPI ? assignment.estimate.requests : nil
+        settle(assignment.tier, id, charging: charge)
+    }
+
     private func settle(_ tier: InferenceTier, _ id: ReservationID, charging: Int?) {
         switch (tier, charging) {
         case (.onDevice, _): break

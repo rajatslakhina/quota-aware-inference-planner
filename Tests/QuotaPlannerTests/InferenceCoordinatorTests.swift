@@ -328,8 +328,72 @@ final class InferenceCoordinatorTests: XCTestCase {
             privateCloud: Fixture.ledger(allowance: 0, reserve: 0), external: Fixture.ledger(allowance: 20, reserve: 0),
             backends: [.externalAPI: external], consent: .granted, clock: { Fixture.start })
         _ = await coordinator.submit(longDocument)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 1)
+        XCTAssertEqual(status.records.last?.outcome, .completed(tier: .externalAPI, meteredRequests: 1),
+                       "the audit log shows what the cap charged, not the adapter's 0")
+    }
+
+    private func paidOnlyCoordinator(_ external: ScriptedBackend) async -> InferenceCoordinator {
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, externalCap: 20, external: external)
+        await coordinator.setConsent(.granted)
+        return coordinator
+    }
+
+    func testThePaidCapChargesAnOverchargeInFull() async {
+        let external = ScriptedBackend(fallback: .succeed(meteredRequests: 3, status: nil))
+        let coordinator = await paidOnlyCoordinator(external)
+        _ = await coordinator.submit(longDocument)
+        let used = await coordinator.status().external.used
+        XCTAssertEqual(used, 3)
+    }
+
+    func testAFailedPaidCallIsChargedItsReservation() async {
+        // The provider may have billed a call that then failed (a timeout, a dropped connection),
+        // and its counts are ignored for the app's cap, so the cap charges the reservation.
+        let external = ScriptedBackend(fallback: .fail(TestFailure(description: "timed out")))
+        let coordinator = await paidOnlyCoordinator(external)
+        _ = await coordinator.submit(longDocument)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 1)
+        XCTAssertEqual(status.external.reserved, 0)
+    }
+
+    func testACancelledPaidCallIsChargedItsReservation() async {
+        let external = ScriptedBackend(fallback: .hangUntilCancelled)
+        let coordinator = await paidOnlyCoordinator(external)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        guard await waitForFirstCall(external) else { return XCTFail("the backend was never called") }
+        pending.cancel()
+        let result = await pending.value
+        XCTAssertEqual(result, .cancelled)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 1)
+        XCTAssertEqual(status.external.reserved, 0)
+    }
+
+    func testAPaidCallCancelledWithTheBackendsOwnErrorIsChargedItsReservation() async {
+        let external = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "URLError.cancelled")))])
+        let coordinator = await paidOnlyCoordinator(external)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        guard await waitForFirstCall(external) else { return XCTFail("the backend was never called") }
+        pending.cancel()
+        await external.release()
+        let result = await pending.value
+        XCTAssertEqual(result, .cancelled)
         let used = await coordinator.status().external.used
         XCTAssertEqual(used, 1)
+    }
+
+    func testAFailedPrivateCloudCallIsReleased() async {
+        let cloud = ScriptedBackend(fallback: .fail(TestFailure(description: "timed out")))
+        let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)
+        _ = await coordinator.submit(longDocument)
+        let status = await coordinator.status()
+        XCTAssertEqual(status.privateCloud.used, 0)
+        XCTAssertEqual(status.privateCloud.reserved, 0)
     }
 
     func testPrivateCloudChargesTheProvidersLowerCount() async {
