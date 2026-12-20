@@ -141,7 +141,8 @@ public struct CoordinatorStatus: Sendable, Equatable {
 /// them, so two submissions can never both be admitted on the same last request. The backend call
 /// is the only suspension point. After it, the coordinator settles the reservation by id and
 /// re-reads every ledger instead of trusting what it read before the call; in particular, a quota
-/// refusal for a period that has since reset is not applied to the new period.
+/// refusal for a period that has since reset does not mark the new period spent (a count it
+/// carries is still reconciled like any report).
 public actor InferenceCoordinator {
     private let planner: TierPlanner
     private var privateCloud: QuotaLedger
@@ -303,8 +304,8 @@ public actor InferenceCoordinator {
                 record(task, submission, evaluations: plan.evaluations, .cancelled)
                 return .cancelled
             } catch BackendFailure.quotaLimitReached(let status) {
-                settle(assignment.tier, reservation, charging: nil)
                 advanceLedgers(to: clock())
+                settle(assignment.tier, reservation, charging: nil)
                 quotaRefused(assignment.tier, reported: status, needed: assignment.estimate.requests,
                              reservedIn: reservedPeriod)
                 lastFailure = .quotaLimitReached(on: assignment.tier)
@@ -378,17 +379,17 @@ public actor InferenceCoordinator {
         }
     }
 
-    /// Commits `charging` requests, or releases the reservation when `charging` is nil.
     /// Settles a call whose backend threw or was cancelled, whether or not the provider received it.
-    /// Private Cloud Compute: the reservation is released (if Apple billed it, its own count catches up). External API: the
-    /// reservation is charged, because the provider may have billed the call and its counts are
-    /// ignored for the app's cap, so nothing else would ever count it. A quota refusal is not
-    /// settled here: it means the provider did not run the call.
+    /// Private Cloud Compute: the reservation is released (if Apple billed it, its own count catches
+    /// up). External API: the reservation is charged, because the provider may have billed the call and
+    /// its counts are ignored for the app's cap, so nothing else would ever count it. A quota refusal
+    /// is not settled here: it means the provider did not run the call.
     private func settleUnfinished(_ assignment: TierAssignment, _ id: ReservationID) {
         let charge: Int? = assignment.tier == .externalAPI ? assignment.estimate.requests : nil
         settle(assignment.tier, id, charging: charge)
     }
 
+    /// Commits `charging` requests, or releases the reservation when `charging` is nil.
     private func settle(_ tier: InferenceTier, _ id: ReservationID, charging: Int?) {
         switch (tier, charging) {
         case (.onDevice, _): break
