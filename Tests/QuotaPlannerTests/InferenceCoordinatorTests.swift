@@ -387,6 +387,42 @@ final class InferenceCoordinatorTests: XCTestCase {
         XCTAssertEqual(used, 1)
     }
 
+    private func paidOnlyCoordinator(_ external: ScriptedBackend, clock: TestClock) async -> InferenceCoordinator {
+        let coordinator = makeCoordinator(allowance: 0, reserve: 0, externalCap: 20, external: external, clock: clock)
+        await coordinator.setConsent(.granted)
+        return coordinator
+    }
+
+    func testAFailedPaidCallSpanningTheResetIsChargedToTheNewDay() async {
+        let clock = TestClock(Fixture.start)
+        let external = ScriptedBackend(steps: [.waitForRelease(then: .fail(TestFailure(description: "timed out")))])
+        let coordinator = await paidOnlyCoordinator(external, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        guard await waitForFirstCall(external) else { return XCTFail("the backend was never called") }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        await external.release()
+        _ = await pending.value
+        let status = await coordinator.status()
+        XCTAssertEqual(status.external.used, 1, "charged to the new day, not wiped by the reset")
+        XCTAssertEqual(status.external.reserved, 0)
+    }
+
+    func testACancelledPaidCallSpanningTheResetIsChargedToTheNewDay() async {
+        let clock = TestClock(Fixture.start)
+        let external = ScriptedBackend(fallback: .hangUntilCancelled)
+        let coordinator = await paidOnlyCoordinator(external, clock: clock)
+        let document = longDocument
+        let pending = Task { await coordinator.submit(document) }
+        guard await waitForFirstCall(external) else { return XCTFail("the backend was never called") }
+        clock.set(Fixture.start.addingTimeInterval(Fixture.day))
+        pending.cancel()
+        let result = await pending.value
+        XCTAssertEqual(result, .cancelled)
+        let used = await coordinator.status().external.used
+        XCTAssertEqual(used, 1, "charged to the new day, not wiped by the reset")
+    }
+
     func testAFailedPrivateCloudCallIsReleased() async {
         let cloud = ScriptedBackend(fallback: .fail(TestFailure(description: "timed out")))
         let coordinator = makeCoordinator(allowance: 5, reserve: 0, privateCloud: cloud)

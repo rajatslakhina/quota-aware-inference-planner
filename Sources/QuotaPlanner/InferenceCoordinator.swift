@@ -296,6 +296,9 @@ public actor InferenceCoordinator {
                 // Only the caller's own cancellation counts as cancelled. A backend that throws
                 // CancellationError on its own (for example after racing its call against a
                 // timer) falls through to the tier-failure path below.
+                // Suspension point above: advance first, so a paid call that spans the reset is
+                // charged to the new day instead of to the day the reset then wipes.
+                advanceLedgers(to: clock())
                 settleUnfinished(assignment, reservation)
                 record(task, submission, evaluations: plan.evaluations, .cancelled)
                 return .cancelled
@@ -307,6 +310,7 @@ public actor InferenceCoordinator {
                 lastFailure = .quotaLimitReached(on: assignment.tier)
                 record(task, submission, evaluations: plan.evaluations, .fellBack(.quotaLimitReached(on: assignment.tier)))
             } catch {
+                advanceLedgers(to: clock())
                 settleUnfinished(assignment, reservation)
                 if Task.isCancelled {
                     // A backend that reports cancellation with its own error type (for example
@@ -375,8 +379,8 @@ public actor InferenceCoordinator {
     }
 
     /// Commits `charging` requests, or releases the reservation when `charging` is nil.
-    /// Settles a call that failed or was cancelled after it was sent. Private Cloud Compute: the
-    /// reservation is released (if Apple billed it, its own count catches up). External API: the
+    /// Settles a call whose backend threw or was cancelled, whether or not the provider received it.
+    /// Private Cloud Compute: the reservation is released (if Apple billed it, its own count catches up). External API: the
     /// reservation is charged, because the provider may have billed the call and its counts are
     /// ignored for the app's cap, so nothing else would ever count it. A quota refusal is not
     /// settled here: it means the provider did not run the call.
